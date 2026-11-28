@@ -49,6 +49,16 @@ export function parseModelRef(ref: string, defaultProvider: string): { provider:
 const BALANCE_CHECK_INTERVAL = 10 * 60 * 1000; // 10 minutes
 const FALLBACK_RETRY_DELAY = 1000; // 1 second between fallback attempts (fixed, not exponential)
 const PER_MODEL_TIMEOUT = 60_000; // 60 seconds max waiting for first response / between chunks
+/**
+ * Потолок на весь стрим, который не сбрасывается.
+ *
+ * Живой случай 29.11: она «печатала» больше девяти минут. Таймаут стрима
+ * сбрасывается на каждом чанке, а провайдер держит соединение живым служебными
+ * пакетами без текста — счётчик не доходит до нуля никогда. Поэтому рядом с
+ * мягким таймаутом живёт жёсткий: он не зависит от чанков и рвёт ход, после
+ * чего роутер уходит на запасную модель.
+ */
+const HARD_STREAM_TIMEOUT = 150_000;
 
 class ModelTimeoutError extends Error {
   constructor() { super("Model timed out"); }
@@ -74,13 +84,14 @@ function withStreamingTimeout<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     let timer = setTimeout(() => reject(new ModelTimeoutError()), PER_MODEL_TIMEOUT);
+    const hard = setTimeout(() => reject(new ModelTimeoutError()), HARD_STREAM_TIMEOUT);
     const resetTimer = () => {
       clearTimeout(timer);
       timer = setTimeout(() => reject(new ModelTimeoutError()), PER_MODEL_TIMEOUT);
     };
     run(resetTimer).then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
+      (v) => { clearTimeout(timer); clearTimeout(hard); resolve(v); },
+      (e) => { clearTimeout(timer); clearTimeout(hard); reject(e); },
     );
   });
 }
