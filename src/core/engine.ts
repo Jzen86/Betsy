@@ -274,7 +274,19 @@ export function makeTextGuard(send: (chunk: string) => void): {
   };
 }
 const PROCESS_TIMEOUT = 300_000; // 5 minutes — soft budget, triggers graceful wrap-up
-const MAX_TOOL_OUTPUT_CHARS = 8_000; // Truncate tool outputs to prevent history bloat
+/**
+ * Сколько вывода инструмента хранить в истории.
+ *
+ * Было 8000 — и в окно разговора регулярно попадали дампы файлов и таблиц по
+ * 8 тысяч знаков: они едут в каждый следующий запрос, раздувают промт и на
+ * Gemma упираются в её TPM (16k в минуту при промте 8.6k — второй ход подряд
+ * уже 429). Владелец 29.11: «режь, но чтобы она не стала Байденом» — то есть
+ * факты о нём и разговоры не трогать, а техническую выдачу подрезать.
+ * Храним начало (по нему видно, что это было) и хвост (итоги и коды ошибок).
+ */
+const MAX_TOOL_OUTPUT_CHARS = 1_500;
+const TOOL_OUTPUT_HEAD = 1_000;
+const TOOL_OUTPUT_TAIL = 400;
 
 /**
  * Пределы хода — в промте, а не в характере и не в заметках.
@@ -666,7 +678,11 @@ export class Engine {
             : `Error: ${result.error || result.output}`;
 
           if (resultText.length > MAX_TOOL_OUTPUT_CHARS) {
-            resultText = resultText.slice(0, MAX_TOOL_OUTPUT_CHARS) + `\n\n[обрезано: ${resultText.length} символов → ${MAX_TOOL_OUTPUT_CHARS}]`;
+            const total = resultText.length;
+            resultText =
+              resultText.slice(0, TOOL_OUTPUT_HEAD) +
+              `\n\n[обрезано: ${total} символов, показаны начало и конец. Полный вывод не сохранён — если нужен, вызови инструмент ещё раз]\n\n` +
+              resultText.slice(-TOOL_OUTPUT_TAIL);
           }
 
           console.log(JSON.stringify({
