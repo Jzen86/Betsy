@@ -74,7 +74,11 @@ export function toOpenAIMessages(
             name: tc.name,
             arguments: JSON.stringify(tc.arguments),
           },
-        })),
+          // Gemini 3.x требует вернуть подпись мысли вместе с вызовом.
+          ...(tc.thoughtSignature
+            ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
+            : {}),
+        })) as unknown as OpenAI.ChatCompletionMessageToolCall[],
       });
       continue;
     }
@@ -199,11 +203,26 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
    */
   const strip = (tools?: ToolDefinition[]): boolean => opts.stripTools === true || !(tools && tools.length > 0);
 
+  /**
+   * Gemini 3.x не принимает вызовы инструментов без подписи мысли.
+   *
+   * Проверено 29.11: тот же запрос с историей инструмента и без
+   * `thought_signature` → 400 «Function call is missing a thought_signature».
+   * Подпись приходит от модели и хранится вместе с вызовом, но у вызовов,
+   * восстановленных из текста (DSML/inline), её нет. Тогда для Google-слоя
+   * историю чистим — лучше потерять в контексте, чем уронить ход.
+   */
+  const isGoogle = /generativelanguage\.googleapis\.com/.test(opts.baseURL);
+  const hasUnsignedCalls = (messages: LLMMessage[]): boolean =>
+    messages.some((m) => m.role === "assistant" && m.toolCalls?.some((tc) => !tc.thoughtSignature));
+  const shouldStrip = (messages: LLMMessage[], tools?: ToolDefinition[]): boolean =>
+    strip(tools) || (isGoogle && hasUnsignedCalls(messages));
+
   return {
     async chat(messages: LLMMessage[], tools?: ToolDefinition[]): Promise<LLMResponse> {
       const arg = {
         model: opts.model,
-        messages: toOpenAIMessages(messages, strip(tools)),
+        messages: toOpenAIMessages(messages, shouldStrip(messages, tools)),
         ...(tools?.length ? { tools } : {}),
         ...(opts.extraBody ?? {}),
       };
@@ -223,6 +242,8 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
         id: tc.id,
         name: tc.function.name,
         arguments: JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>,
+        thoughtSignature: (tc as unknown as { extra_content?: { google?: { thought_signature?: string } } })
+          .extra_content?.google?.thought_signature,
       }));
 
       return buildResponse(
@@ -242,7 +263,7 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
     ): Promise<LLMResponse> {
       const arg = {
         model: opts.model,
-        messages: toOpenAIMessages(messages, strip(tools)),
+        messages: toOpenAIMessages(messages, shouldStrip(messages, tools)),
         ...(tools?.length ? { tools } : {}),
         ...(opts.extraBody ?? {}),
         stream: true,
@@ -263,7 +284,7 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
       let text = "";
       let finishReason: string | null = null;
       let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
-      const toolCallMap = new Map<number, { id: string; name: string; args: string }>();
+      const toolCallMap = new Map<number, { id: string; name: string; args: string; sig?: string }>();
 
       for await (const chunk of chunks) {
         const delta = chunk.choices[0]?.delta;
@@ -284,6 +305,9 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
             if (tc.id) entry.id = tc.id;
             if (tc.function?.name) entry.name = tc.function.name;
             if (tc.function?.arguments) entry.args += tc.function.arguments;
+            const sig = (tc as unknown as { extra_content?: { google?: { thought_signature?: string } } })
+              .extra_content?.google?.thought_signature;
+            if (sig) entry.sig = sig;
           }
         }
 
@@ -305,6 +329,7 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
               id: tc.id,
               name: tc.name,
               arguments: JSON.parse(tc.args || "{}") as Record<string, unknown>,
+              thoughtSignature: tc.sig,
             }))
           : undefined;
 
@@ -312,3 +337,4 @@ export function createCompatClient(opts: CompatOptions): LLMClient {
     },
   };
 }
+

@@ -3,6 +3,17 @@ export interface ToolUseRequest {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /**
+   * Подпись мысли для Gemini 3.x.
+   *
+   * Живой случай 29.11: `gemini-3.1-flash-lite` отвечает 400 «Function call is
+   * missing a thought_signature», если в истории есть вызов инструмента без
+   * этой подписи. Провайдер отдаёт её в `tool_calls[].extra_content.google`,
+   * и её нужно вернуть в том же виде — иначе запасной путь на Gemini падает
+   * на любом ходе после вызова инструмента. Вызовы, восстановленные из текста
+   * (DSML/inline), подписи не имеют: для таких история чистится.
+   */
+  thoughtSignature?: string;
 }
 
 /** A content part for multimodal messages. */
