@@ -303,7 +303,7 @@ export function limitsNote(sameToolLimit: number): string {
 }
 
 export interface EngineDeps {
-  llm: { fast(): LLMClient; strong(): LLMClient; rp(): LLMClient };
+  llm: { fast(): LLMClient; strong(): LLMClient; rp(): LLMClient; describeFast?(): string };
   config: PromptConfig;
   tools: ToolRegistry;
   contextBudget: number;
@@ -312,6 +312,15 @@ export interface EngineDeps {
 
 export class Engine {
   private deps: EngineDeps;
+
+  /** Имя рабочей модели для журнала; если роутер его не умеет — честное "unknown". */
+  private describeFastModel(): string {
+    try {
+      return this.deps.llm.describeFast?.() ?? "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
   private histories: Map<string, LLMMessage[]> = new Map();
   private summaries: Map<string, string> = new Map();
   private compactionInFlight: Map<string, Promise<void>> = new Map();
@@ -371,10 +380,10 @@ export class Engine {
         } catch {
           rpMode = false;
           llm = this.deps.llm.fast();
-          console.log(JSON.stringify({ tag: "engine:route", mode: "tool", reason: "rp_client_failed" }));
+          console.log(JSON.stringify({ tag: "engine:route", mode: "tool", reason: "rp_client_failed", model: this.describeFastModel() }));
         }
       } else {
-        console.log(JSON.stringify({ tag: "engine:route", mode: "tool" }));
+        console.log(JSON.stringify({ tag: "engine:route", mode: "tool", model: this.describeFastModel() }));
       }
     }
 
@@ -966,6 +975,8 @@ export class Engine {
       }));
   }
 }
+
+
 
 
 

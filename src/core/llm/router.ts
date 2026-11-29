@@ -173,6 +173,17 @@ export class LLMRouter {
     return this.fastProxy;
   }
 
+  /**
+   * Имя модели рабочего маршрута — для журнала.
+   *
+   * Зачем: `engine:route` писал модель только у разговорного маршрута, а у
+   * рабочего стоял голый `{"mode":"tool"}`. Из-за этого на вопрос «какая модель
+   * делала отчёты» журнал не отвечал ничего (29.11) и приходилось угадывать.
+   */
+  describeFast(): string {
+    return `${this.config.provider}/${this.config.fast_model}`;
+  }
+
   strong(): LLMClient {
     if (!this.strongProxy) {
       this.strongProxy = this.createProxy(() => this.strongDelegate);
