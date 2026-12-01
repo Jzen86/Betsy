@@ -183,12 +183,29 @@ function logLlmFailure(arg: Record<string, unknown>, err: unknown): void {
   );
 }
 
+/**
+ * Сколько раз SDK сам повторяет запрос при 429/5xx.
+ *
+ * Ноль, и это не упущение. У OpenAI-клиента по умолчанию `maxRetries: 2`, то
+ * есть один логический вызов превращается в три HTTP-запроса, улетающих в одну
+ * и ту же секунду. У Gemma на free-tier входных токенов всего 16 000 в минуту,
+ * а реплика Евы — около 6 000; три попытки подряд (18 000) пробивают минутное
+ * окно одним ходом, после чего 429 прилетает уже на всё остальное. Живой случай
+ * 1.12.2026: с полуночи почти каждая реплика падала в «All LLM models
+ * unavailable», а журнал показывал 503 вперемешку с 429 без тела.
+ *
+ * Повторы при этом не теряются: их делает `LLMRouter`, и осмысленно — сменой
+ * модели на запасную, а не долблением той же упавшей через миллисекунду.
+ */
+const SDK_RETRIES = 0;
+
 /** A client for any host that speaks the OpenAI chat protocol. */
 export function createCompatClient(opts: CompatOptions): LLMClient {
   const client = new OpenAI({
     apiKey: opts.apiKey,
     baseURL: opts.baseURL,
     defaultHeaders: opts.headers,
+    maxRetries: SDK_RETRIES,
   });
 
   /**
