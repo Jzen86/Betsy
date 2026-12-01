@@ -45,9 +45,33 @@ export function parseModelRef(ref: string, defaultProvider: string): { provider:
   return { provider: defaultProvider, model: ref };
 }
 
+/**
+ * Сколько основная модель «отдыхает» после отказа, прежде чем её снова спросят.
+ *
+ * Раньше состояние деградации было липким: один отказ переводил роутер на
+ * запасные модели навсегда, потому что вернуть его мог только опрос баланса
+ * OpenRouter, а с провайдером Google/opencode такого опроса нет. Живой случай
+ * 1.12.2026: с 04:34 до 06:48 каждый разговор умирал на первом же 429 с
+ * «All LLM models unavailable», хотя обе запасные модели отвечали. Владелец
+ * сказал прямо: Gemma — основа, Gemini — фолбэк; значит основной модели надо
+ * давать ещё шанс, а не списывать её до перезапуска службы.
+ *
+ * Минута выбрана по её же квоте: у Gemma 16 000 входных токенов в минуту, и
+ * минутный отказ (503 или 429) всё равно не переживается быстрее. Пауза
+ * убирает холостые попытки внутри одного хода, но не превращается в приговор.
+ */
+const PRIMARY_RETRY_AFTER = 60_000;
 
-const BALANCE_CHECK_INTERVAL = 10 * 60 * 1000; // 10 minutes
 const FALLBACK_RETRY_DELAY = 1000; // 1 second between fallback attempts (fixed, not exponential)
+
+/**
+ * Как часто говорить владельцу «сейчас отвечаю не основной моделью».
+ *
+ * У Gemma 503 сыплются пачками, и с предупреждением на каждый такой ход оно
+ * превращается в шум в каждой второй реплике. Раз в десять минут хватает,
+ * чтобы владелец знал, в чём дело, и не читал дисклеймер вместо разговора.
+ */
+const FALLBACK_NOTICE_INTERVAL = 10 * 60_000;
 const PER_MODEL_TIMEOUT = 60_000; // 60 seconds max waiting for first response / between chunks
 /**
  * Потолок на весь стрим, который не сбрасывается.
@@ -110,84 +134,70 @@ export interface LLMRouterConfig {
   fallback_models?: string[];
   /** Keys/addresses for providers other than the default one. */
   providers?: Record<string, ProviderAccount>;
+  /** Через сколько секунд снова спрашивать основную модель. Для тестов и подстройки. */
+  primary_retry_after_ms?: number;
 }
+
+/** Один кандидат в цепочке: кто это и каким клиентом к нему ходить. */
+interface Candidate {
+  ref: string;
+  client: LLMClient;
+  primary: boolean;
+}
+
+type RouteKind = "fast" | "strong" | "rp";
 
 export class LLMRouter {
   private readonly config: LLMRouterConfig;
   private readonly fallbackModels: string[];
+  private readonly primaryRetryAfter: number;
 
-  // Proxies returned to consumers — created once, delegate internally
+  /** Клиенты по ключу `provider:model[:strip]` — создаются один раз. */
+  private readonly clients = new Map<string, LLMClient>();
+
+  // Proxy-клиенты, которые отдаются наружу — создаются раз, делегируют внутри.
   private fastProxy: LLMClient | undefined;
   private strongProxy: LLMClient | undefined;
-  /**
-   * Разговорный клиент: создаётся лениво, потому что нужен не каждому ходу.
-   *
-   * Отдельный от fast/strong намеренно: у него другая модель (её задаёт
-   * `chat-route.ts`), из истории вырезаны tool-сообщения, и он не должен
-   * подниматься вместе с деградацией основной цепочки — иначе маршрут на
-   * Гемини переживёт только первую ошибку.
-   */
   private rpProxy: LLMClient | undefined;
-  private rpClient: LLMClient | undefined;
+
   /**
-   * То, что реально отвечает разговорному маршруту прямо сейчас.
+   * До какого времени основную модель не спрашиваем.
    *
-   * Отдельно от `rpClient`, потому что при деградации роутера разговорная
-   * модель тоже обязана уехать на запасную. Живой случай 23.11: Гугл дважды
-   * ответил 503, роутер объявил «работаю на запасной», а `rpProxy` продолжал
-   * стучаться в тот же Гугл — оба `llm_error` в журнале с одной моделью, и ход
-   * умер с «All LLM models unavailable». Прокси фиксированный клиент — это
-   * ложное переключение.
+   * Это единственное, что осталось от прежней машины состояний: раньше тут
+   * жили `mode`, `currentFallbackIndex` и подменённые делегаты, и сбой
+   * основной модели переживал все следующие ходы. Теперь «деградация» — это
+   * просто пауза с меткой времени: истекла — снова спрашиваем основную.
+   *
+   * Почему метка времени, а не флаг: флаг надо кому-то снимать, и без опроса
+   * баланса OpenRouter снимать его было некому. Метка снимает себя сама.
    */
-  private rpDelegate: LLMClient | undefined;
-
-  // Fallback state
-  private _mode: "normal" | "degraded" = "normal";
-  private currentFallbackIndex = 0;
+  private primaryDownUntil = 0;
+  /** Кто ответил последним по каждому маршруту — для журнала (`engine:route`). */
+  private lastAnsweredBy = new Map<RouteKind, string>();
   private pendingNotification: string | null = null;
+  /** Когда в последний раз предупреждали о переходе на запасную модель. */
+  private lastFallbackNoticeAt = 0;
   private balanceCheckTimer: ReturnType<typeof setInterval> | null = null;
-
-  // Current active delegates — swapped on fallback
-  private fastDelegate!: LLMClient;
-  private strongDelegate!: LLMClient;
 
   constructor(config: LLMRouterConfig) {
     this.config = config;
     this.fallbackModels = config.fallback_models?.length
       ? config.fallback_models
       : DEFAULT_FALLBACKS;
-
-    // Eagerly init delegates so they are always defined
-    this.fastDelegate = this.createClient(config.provider, config.fast_model);
-    this.strongDelegate = this.createClient(config.provider, config.strong_model);
+    this.primaryRetryAfter = config.primary_retry_after_ms ?? PRIMARY_RETRY_AFTER;
   }
 
   get mode(): "normal" | "degraded" {
-    return this._mode;
+    return Date.now() < this.primaryDownUntil ? "degraded" : "normal";
   }
 
   fast(): LLMClient {
-    if (!this.fastProxy) {
-      this.fastProxy = this.createProxy(() => this.fastDelegate);
-    }
+    if (!this.fastProxy) this.fastProxy = this.createProxy("fast");
     return this.fastProxy;
   }
 
-  /**
-   * Имя модели рабочего маршрута — для журнала.
-   *
-   * Зачем: `engine:route` писал модель только у разговорного маршрута, а у
-   * рабочего стоял голый `{"mode":"tool"}`. Из-за этого на вопрос «какая модель
-   * делала отчёты» журнал не отвечал ничего (29.11) и приходилось угадывать.
-   */
-  describeFast(): string {
-    return `${this.config.provider}/${this.config.fast_model}`;
-  }
-
   strong(): LLMClient {
-    if (!this.strongProxy) {
-      this.strongProxy = this.createProxy(() => this.strongDelegate);
-    }
+    if (!this.strongProxy) this.strongProxy = this.createProxy("strong");
     return this.strongProxy;
   }
 
@@ -196,27 +206,92 @@ export class LLMRouter {
    *
    * Без ключа или без провайдера бросает: движок ловит и уходит на `fast()`,
    * то есть реплика не теряется, а просто отвечается основной моделью.
-   * Фолбэки у него общие с цепочкой (`fallbackModels`) — когда Гугл молчит,
+   * Фолбэки у него общие с цепочкой (`fallbackModels`) — когда Google молчит,
    * ответит то же, что ответило бы на обычном маршруте.
+   *
+   * Модель берётся из `chat-route.ts` на каждый ход, а не запоминается
+   * клиентом: раньше разговорный клиент создавался один раз и оставался
+   * прибитым к `RP_MODEL`, даже когда основная модель менялась.
    */
   rp(): LLMClient {
-    if (!this.rpProxy) {
-      this.rpClient = this.createClient(RP_PROVIDER, RP_MODEL, { stripTools: true });
-      this.rpDelegate = this.rpClient;
-      this.rpProxy = this.createProxy(() => this.rpDelegate ?? this.rpClient!);
-    }
+    if (!this.rpProxy) this.rpProxy = this.createProxy("rp");
     return this.rpProxy;
+  }
+
+  /**
+   * Имя модели рабочего маршрута — для журнала.
+   *
+   * Отвечает не «что настроено», а «кто ответил в прошлый раз»: при живых
+   * фолбэках это разные вещи, и именно по журналу владелец спрашивал «какая
+   * модель делала отчёты» (29.11).
+   */
+  describeFast(): string {
+    return this.lastAnsweredBy.get("fast") ?? this.spec("fast").ref;
   }
 
   destroy(): void {
     this.stopBalanceCheck();
   }
 
-  private createClient(
-    provider: string,
-    model: string,
-    extra?: { stripTools?: boolean },
-  ): LLMClient {
+  /** Провайдер, модель и подпись основного кандидата для маршрута. */
+  private spec(kind: RouteKind): { provider: string; model: string; ref: string; stripTools: boolean } {
+    if (kind === "rp") {
+      return {
+        provider: RP_PROVIDER,
+        model: RP_MODEL,
+        ref: `${RP_PROVIDER}/${RP_MODEL}`,
+        // В истории разговора лежат tool-сообщения, а Google на них отвечает
+        // 400, если инструменты не переданы (`function_response.name`).
+        stripTools: true,
+      };
+    }
+    const provider = this.config.provider;
+    const model = kind === "fast" ? this.config.fast_model : this.config.strong_model;
+    return { provider, model, ref: `${provider}/${model}`, stripTools: false };
+  }
+
+  /**
+   * Очередь на один вызов: основная модель (если не на паузе), затем все запасные.
+   *
+   * Каждый вызов начинает с начала очереди. Прежняя ошибка была именно в
+   * обратном: индекс запасной модели жил между вызовами и, дойдя до конца,
+   * оставался там навсегда.
+   */
+  private buildQueue(kind: RouteKind): Candidate[] {
+    const queue: Candidate[] = [];
+    const main = this.spec(kind);
+
+    if (Date.now() >= this.primaryDownUntil) {
+      try {
+        queue.push({ ref: main.ref, client: this.clientFor(main.provider, main.model, main.stripTools), primary: true });
+      } catch (err) {
+        console.error(`LLM: основная модель "${main.ref}" недоступна на сборке клиента:`, err instanceof Error ? err.message : err);
+      }
+    }
+
+    for (const ref of this.fallbackModels) {
+      const { provider, model } = parseModelRef(ref, this.config.provider);
+      try {
+        queue.push({ ref: `${provider}/${model}`, client: this.clientFor(provider, model, main.stripTools), primary: false });
+      } catch (err) {
+        console.error(`LLM: запасная модель "${ref}" недоступна на сборке клиента:`, err instanceof Error ? err.message : err);
+      }
+    }
+
+    if (!queue.length) throw new Error("No LLM models available: ни одна модель не собралась");
+    return queue;
+  }
+
+  private clientFor(provider: string, model: string, stripTools: boolean): LLMClient {
+    const key = `${provider}:${model}${stripTools ? ":strip" : ""}`;
+    const cached = this.clients.get(key);
+    if (cached) return cached;
+    const client = this.buildClient(provider, model, stripTools);
+    this.clients.set(key, client);
+    return client;
+  }
+
+  private buildClient(provider: string, model: string, stripTools: boolean): LLMClient {
     const account = this.config.providers?.[provider];
     const apiKey = account?.api_key ?? (provider === this.config.provider ? this.config.api_key : undefined);
     if (!apiKey) {
@@ -243,9 +318,9 @@ export class LLMRouter {
     // Google's «thinking» models тратят на размышления тот же бюджет, что и на
     // ответ, и без явного нуля отвечают коротко и поздно. Но параметр есть не у
     // всех: `gemini-3.5-*‑lite` и **Gemma** отвечают на него 400
-    // (`Thinking budget is not supported for this model`, проверено 28.11 —
-    // именно это роняло разговорный маршрут на gemma-4-26b). Поэтому только
-    // для Gemini, у которых мышление есть.
+    // (`Thinking budget is not supported for this model`, проверено 28.11 — именно
+    // это роняло разговорный маршрут на gemma-4-26b). Поэтому только для Gemini,
+    // у которых мышление есть.
     const supportsThinkingOff = provider === "google" && /gemini-/i.test(model) && !/lite/i.test(model);
     const extraBody = supportsThinkingOff ? { reasoning_effort: "none" } : undefined;
 
@@ -255,7 +330,7 @@ export class LLMRouter {
       baseURL,
       headers,
       extraBody,
-      stripTools: Boolean(extra?.stripTools),
+      stripTools,
     });
   }
 
@@ -263,127 +338,111 @@ export class LLMRouter {
     return isBillingError(err) || isRateLimitError(err) || err instanceof ModelTimeoutError;
   }
 
-  private createProxy(getDelegate: () => LLMClient): LLMClient {
-    return {
-      chat: async (messages: LLMMessage[], tools?: ToolDefinition[]): Promise<LLMResponse> => {
-        // Try each model once: primary + all fallbacks
-        const maxAttempts = this.fallbackModels.length + 1;
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          try {
-            const response = await withModelTimeout(getDelegate().chat(messages, tools));
-            return this.attachNotification(response);
-          } catch (err) {
-            if (this.isRetryable(err)) {
-              console.log(`⚠️ LLM: attempt ${attempt + 1} failed: ${err instanceof Error ? err.message : err}`);
-              await this.handleLLMError(err);
-              continue;
-            }
-            throw err;
-          }
-        }
-        throw new LLMUnavailableError();
-      },
+  /**
+   * Пройти очередь до первого ответа.
+   *
+   * `attempt` вызывается по очереди, ошибка считается поводом перейти к
+   * следующему кандидату, только если она повод для смены модели (`isRetryable`).
+   * Ошибка схемы (400) не лечится другой моделью и уходит наверх как есть.
+   */
+  private async walkChain<T>(
+    kind: RouteKind,
+    attempt: (client: LLMClient) => Promise<T>,
+    onRetryable?: (err: unknown) => boolean, // false → не продолжать (например, уже пошёл текст)
+  ): Promise<T> {
+    const queue = this.buildQueue(kind);
+    let fellBack = false;
 
-      chatStream: async (messages: LLMMessage[], onChunk: StreamCallback, tools?: ToolDefinition[]): Promise<LLMResponse> => {
-        // Try each model once: primary + all fallbacks
-        const maxAttempts = this.fallbackModels.length + 1;
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          let chunksDelivered = false;
-          try {
-            const response = await withStreamingTimeout((resetTimer) =>
-              getDelegate().chatStream(
+    for (let i = 0; i < queue.length; i++) {
+      const candidate = queue[i];
+      try {
+        const result = await attempt(candidate.client);
+        this.markAnswered(kind, candidate, fellBack);
+        return result;
+      } catch (err) {
+        if (!this.isRetryable(err)) throw err;
+        console.log(`⚠️ LLM: ${candidate.ref} не ответил: ${err instanceof Error ? err.message : err}`);
+        if (candidate.primary) {
+          this.markPrimaryDown(err);
+          fellBack = true;
+        }
+        if (onRetryable && !onRetryable(err)) throw err;
+        if (i < queue.length - 1) await new Promise((r) => setTimeout(r, FALLBACK_RETRY_DELAY));
+      }
+    }
+
+    console.log("⚠️ LLM: все модели цепочки пройдены, ни одна не ответила");
+    throw new LLMUnavailableError();
+  }
+
+  private createProxy(kind: RouteKind): LLMClient {
+    return {
+      chat: (messages: LLMMessage[], tools?: ToolDefinition[]): Promise<LLMResponse> =>
+        this.walkChain(kind, (client) => withModelTimeout(client.chat(messages, tools)))
+          .then((response) => this.attachNotification(response)),
+
+      chatStream: (
+        messages: LLMMessage[],
+        onChunk: StreamCallback,
+        tools?: ToolDefinition[],
+      ): Promise<LLMResponse> => {
+        let chunksDelivered = false;
+        return this.walkChain<LLMResponse>(
+          kind,
+          (client) =>
+            withStreamingTimeout((resetTimer) =>
+              client.chatStream(
                 messages,
                 (chunk) => { chunksDelivered = true; resetTimer(); onChunk(chunk); },
                 tools,
               ),
-            );
-            return this.attachNotification(response);
-          } catch (err) {
-            if (this.isRetryable(err)) {
-              console.log(`⚠️ LLM: stream attempt ${attempt + 1} failed: ${err instanceof Error ? err.message : err}`);
-              await this.handleLLMError(err);
-              if (!chunksDelivered) continue;
-            }
-            throw err;
-          }
-        }
-        throw new LLMUnavailableError();
+            ),
+          // Если часть реплики уже ушла человеку, второй моделью её не начать
+          // заново — выйдет два ответа подряд. Такой ход обрывается.
+          () => {
+            const keepGoing = !chunksDelivered;
+            chunksDelivered = false;
+            return keepGoing;
+          },
+        ).then((response) => this.attachNotification(response));
       },
     };
   }
 
-  /**
-   * Handle a billing or rate limit error by switching models.
-   * Returns true if successfully switched and caller should retry.
-   */
-  // Note: concurrent requests during fallback transition may race (second call
-  // advances fallback index). Acceptable since the agentic loop is sequential.
-  private async handleLLMError(err: unknown): Promise<boolean> {
-    if (this._mode === "normal") {
-      return this.enterDegradedMode(err);
+  /** Кто-то ответил: снимаем паузу с основной модели, если ответила она. */
+  private markAnswered(kind: RouteKind, candidate: Candidate, fellBack: boolean): void {
+    this.lastAnsweredBy.set(kind, candidate.ref);
+
+    if (candidate.primary) {
+      // Метка ненулевая — значит пауза когда-то ставилась, то есть основная
+      // модель только что вернулась после отказа. Сказать об этом стоит один раз.
+      if (this.primaryDownUntil > 0) {
+        console.log("✅ LLM: основная модель снова отвечает");
+        this.pendingNotification = "✅ Снова работаю на основной модели.";
+      }
+      this.primaryDownUntil = 0;
+      this.stopBalanceCheck();
+      return;
     }
 
-    // Already degraded — try next fallback
-    return this.tryNextFallback();
+    if (fellBack && !this.pendingNotification && Date.now() - this.lastFallbackNoticeAt > FALLBACK_NOTICE_INTERVAL) {
+      this.pendingNotification = "⚠️ Основная модель не отвечает — временно работаю на запасной.";
+      this.lastFallbackNoticeAt = Date.now();
+    }
   }
 
-  private enterDegradedMode(err: unknown): boolean {
-    this.currentFallbackIndex = 0;
-    const model = this.fallbackModels[0];
-    if (!model) return false;
-
-    console.log(`⚠️ LLM: переключение на fallback модель: ${model}`);
-    this._mode = "degraded";
-    this.switchDelegates(model);
-    this.pendingNotification = "⚠️ Основная модель не отвечает — временно работаю на запасной.";
-    // The balance poll is OpenRouter's: it asks that API whether the account was topped
-    // up. On any other provider there is no such endpoint, and polling one that does not
-    // exist would keep the router degraded forever for no reason.
+  /**
+   * Основная модель отказала: пауза, а не приговор.
+   *
+   * Балансовый опрос остаётся только для OpenRouter: у него есть эндпоинт, по
+   * которому видно, что счёт пополнили, и это позволяет вернуться раньше
+   * таймера. У остальных провайдеров такого эндпоинта нет — пауза истечёт сама.
+   */
+  private markPrimaryDown(err: unknown): void {
+    this.primaryDownUntil = Date.now() + this.primaryRetryAfter;
     if (isBillingError(err) && this.config.provider === "openrouter") {
       this.startBalanceCheck();
     }
-    return true;
-  }
-
-  private async tryNextFallback(): Promise<boolean> {
-    this.currentFallbackIndex++;
-    if (this.currentFallbackIndex >= this.fallbackModels.length) {
-      console.log("⚠️ LLM: все fallback модели пройдены, ни одна не ответила");
-      throw new LLMUnavailableError();
-    }
-
-    const model = this.fallbackModels[this.currentFallbackIndex];
-    console.log(`⚠️ LLM: переключение на следующую fallback модель: ${model}`);
-    this.switchDelegates(model);
-    await new Promise((r) => setTimeout(r, FALLBACK_RETRY_DELAY));
-    return true;
-  }
-
-  private switchDelegates(ref: string): void {
-    const { provider, model } = parseModelRef(ref, this.config.provider);
-    const client = this.createClient(provider, model);
-    this.fastDelegate = client;
-    this.strongDelegate = client;
-    // Разговорный маршрут уезжает вместе со всеми: иначе «переключение на
-    // запасную модель» для него — ложь, и он продолжает стучаться в упавший
-    // провайдер. `stripTools` держим: в его истории лежат tool-сообщения,
-    // и модель без инструментов на них отвечает 400.
-    if (this.rpDelegate) {
-      this.rpDelegate = this.createClient(provider, model, { stripTools: true });
-    }
-  }
-
-  private restoreMainModels(): void {
-    console.log("✅ LLM: основная модель снова отвечает, возвращаюсь на неё");
-    this._mode = "normal";
-    this.fastDelegate = this.createClient(this.config.provider, this.config.fast_model);
-    this.strongDelegate = this.createClient(this.config.provider, this.config.strong_model);
-    if (this.rpDelegate) {
-      this.rpClient = this.createClient(RP_PROVIDER, RP_MODEL, { stripTools: true });
-      this.rpDelegate = this.rpClient;
-    }
-    this.pendingNotification = "✅ Снова работаю на основной модели.";
-    this.stopBalanceCheck();
   }
 
   private startBalanceCheck(): void {
@@ -392,12 +451,14 @@ export class LLMRouter {
       try {
         const balance = await checkBalance(this.config.api_key);
         if (balance.hasBalance) {
-          this.restoreMainModels();
+          console.log("✅ LLM: баланс пополнен, снимаю паузу с основной модели");
+          this.primaryDownUntil = 0;
+          this.stopBalanceCheck();
         }
       } catch (err) {
         console.error("LLM: ошибка проверки баланса:", err instanceof Error ? err.message : err);
       }
-    }, BALANCE_CHECK_INTERVAL);
+    }, 10 * 60 * 1000);
     if (this.balanceCheckTimer && typeof this.balanceCheckTimer === "object" && "unref" in this.balanceCheckTimer) {
       (this.balanceCheckTimer as NodeJS.Timeout).unref();
     }
