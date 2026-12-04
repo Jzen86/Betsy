@@ -45,6 +45,31 @@ export interface ReferencePrice extends ModelPrice {
   label?: string;
 }
 
+export interface ReferenceModel extends ReferencePrice {
+  key: string;
+  label: string;
+}
+
+/**
+ * Порядок и подписи — как в таблице владельца 04.12.2026. Токены Betsy одни
+ * и те же, поэтому каждая строка — сценарий «сколько это стоило бы на этой
+ * модели», а не фактический расход по ней.
+ */
+export const REFERENCE_MODELS: ReferenceModel[] = [
+  { key: "gemma-4-26b-free", label: "Gemma 4 26B A4B (бесплатно)", in: 0, out: 0 },
+  { key: "gemma-4-26b", label: "Gemma 4 26B A4B", in: 0.04704, out: 0.1695 },
+  { key: "gemma-4-31b-free", label: "Gemma 4 31B (бесплатно)", in: 0, out: 0 },
+  { key: "gemma-4-31b", label: "Gemma 4 31B", in: 0.1, out: 0.34 },
+  { key: "gpt-6-lunapro", label: "GPT-6 LunaPro", in: 0.1, out: 0.5 },
+  { key: "gpt-6-luna", label: "GPT-6 Luna", in: 0.1, out: 0.5 },
+  { key: "gpt-5-nano", label: "GPT-5 Nano", in: 0.05, out: 0.4 },
+  { key: "gpt-4.1-nano", label: "GPT-4.1 Nano", in: 0.1, out: 0.4 },
+  { key: "gemma-3-4b", label: "Gemma 3 4B", in: 0.04, out: 0.05 },
+  { key: "gemma-3-12b", label: "Gemma 3 12B", in: 0.05, out: 0.15 },
+  { key: "gemma-3-27b", label: "Gemma 3 27B", in: 0.08, out: 0.16 },
+  { key: "gpt-4o-mini", label: "GPT-4o-mini", in: 0.15, out: 0.6 },
+];
+
 export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
   default: { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
   "gemma-4-26b": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },

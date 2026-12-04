@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { usageStats } from "../../core/memory/usage.js";
-import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens } from "../../core/pricing.js";
+import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens, REFERENCE_MODELS } from "../../core/pricing.js";
 /** Max Telegram message length. */
 const MAX_MSG_LEN = 4096;
 
@@ -608,59 +608,38 @@ export function registerHandlers(
   bot.command("settings", (ctx) => handleWithTyping(ctx, "/settings"));
 
   /**
-   * Токены и деньги: общие итоги за день/неделю/всё, затем разбивка по
-   * текущим моделям с их собственной ценой.
+   * Токены и сравнение цен.
    *
-   * Модель ответа не меняет: Gemma работает на Google Free Tier, поэтому её
-   * токены стоят $0; платными в реальном счёте выходят только DeepSeek/GLM
-   * (инструменты) и Gemini (фолбэки). Никаких «сценариев» тут нет — это факт.
+   * Владелец хочет видеть, сколько токенов Betsy потратила за сегодня/неделю/
+   * всё, и сколько те же токены стоили бы на каждой модели из его таблицы.
+   * Первая часть — только токены; вторая — по каждой модели три суммы за те же
+   * три периода. Это не фактический расход по моделям: Gemma сейчас на Free
+   * Tier, а DeepSeek/GLM — платные.
    */
   const buildCostReport = (): string => {
     const table = loadPrices();
     const periods = [
-      ["Сегодня", usageStats(1)],
-      ["7 дней", usageStats(7)],
-      ["Всего", usageStats(36500)],
+      ["Сегодня", usageStats(1).total],
+      ["7 дней", usageStats(7).total],
+      ["Всего", usageStats(36500).total],
     ] as const;
-
-    const moneyOf = (s: (typeof periods)[number][1]): { cost: number; unknown: boolean } => {
-      let cost = 0;
-      let unknown = false;
-      for (const m of s.byModel) {
-        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
-        if (c === undefined) unknown = true;
-        else cost += c;
-      }
-      return { cost, unknown };
-    };
 
     const lines: string[] = ["Токены Betsy:"];
     for (const [title, s] of periods) {
-      const total = s.total.prompt + s.total.completion;
-      const { cost, unknown } = moneyOf(s);
+      const total = s.prompt + s.completion;
       lines.push(
-        `${title}: вход ${formatTokens(s.total.prompt)}, выход ${formatTokens(s.total.completion)}, ` +
-          `всего ${formatTokens(total)} — ${formatUsd(cost)}${unknown ? " + неизвестные" : ""}`,
+        `${title}: вход ${formatTokens(s.prompt)}, выход ${formatTokens(s.completion)}, всего ${formatTokens(total)}`,
       );
     }
 
-    const all = periods[2][1];
-    if (all.byModel.length) {
-      lines.push("", "По моделям (всего):");
-      for (const m of all.byModel.slice(0, 8)) {
-        const total = m.prompt + m.completion;
-        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
-        lines.push(
-          `  ${m.model}: вход ${formatTokens(m.prompt)}, выход ${formatTokens(m.completion)}, ` +
-            `всего ${formatTokens(total)} — ${c === undefined ? "цена неизвестна" : formatUsd(c)}`,
-        );
-      }
-      if (all.byModel.length > 8) lines.push(`  … ещё ${all.byModel.length - 8}`);
-    } else {
-      lines.push("", "Пока пусто — счёт пойдёт с этого хода.");
+    lines.push("", "Сколько это стоило бы:");
+    for (const model of REFERENCE_MODELS) {
+      const price = resolvePrice(model.key, table.prices) ?? model;
+      const costs = periods.map(([, s]) => formatUsd(costUsd(s.prompt, s.completion, price) ?? 0));
+      lines.push(`${model.label}: сегодня ${costs[0]} · 7 дней ${costs[1]} · всего ${costs[2]}`);
     }
 
-    lines.push("", table.source === "file" ? `Цены: ${table.file}` : "Цены: встроенные (Google/opencode)");
+    lines.push("", "Считаются все токены Betsy; цены — по выбранной модели.");
     return lines.join("\n");
   };
 
