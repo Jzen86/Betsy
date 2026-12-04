@@ -97,6 +97,7 @@ const configSchema = z.object({
     max_knowledge: z.number().default(200),
     study_interval_min: z.number().default(30),
     study_model: z.string().optional(),
+    study_fallbacks: z.array(z.string()).optional(),
     learning_enabled: z.boolean().default(true),
     context_budget: z.number().default(40000),
   }).default({}),

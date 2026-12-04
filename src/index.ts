@@ -313,13 +313,16 @@ async function main() {
     const ownerId = String(config.telegram.owner_id);
     const studyIntervalMs = (config.memory?.study_interval_min ?? 30) * 60_000;
     const studyModel = config.memory?.study_model;
+    const studyModels = [studyModel, ...(config.memory?.study_fallbacks ?? [])].filter(
+      (m): m is string => Boolean(m),
+    );
     const studyClients: LLMClient[] = [];
-    if (studyModel) {
+    for (const ref of studyModels) {
       try {
-        studyClients.push(llm.forModel(studyModel));
+        studyClients.push(llm.forModel(ref));
       } catch (err) {
         console.error(
-          `❌ study: модель "${studyModel}" не собралась, работаю на fast:`,
+          `❌ study: модель "${ref}" не собралась:`,
           err instanceof Error ? err.message : err,
         );
       }
@@ -362,7 +365,7 @@ async function main() {
     const studyTimer = setInterval(runOneStudy, 5 * 60_000);
     studyTimer.unref?.();
     console.log(
-      `🧠 Самообучение: каждые ${studyIntervalMs / 60_000} мин, модель ${studyModel ?? "fast"}`,
+      `🧠 Самообучение: каждые ${studyIntervalMs / 60_000} мин, модель ${studyModels.join(" → ") || "fast"}`,
     );
   }
 
