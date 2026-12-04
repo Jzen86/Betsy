@@ -6,8 +6,7 @@ import { sendVideoNote } from "./video.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { usageStats } from "../../core/memory/usage.js";
-import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens, REFERENCE_MODELS } from "../../core/pricing.js";
+import { buildCostReport } from "../../core/cost-report.js";
 /** Max Telegram message length. */
 const MAX_MSG_LEN = 4096;
 
@@ -606,42 +605,6 @@ export function registerHandlers(
   bot.command("study", (ctx) => handleWithTyping(ctx, "/study"));
   // /settings
   bot.command("settings", (ctx) => handleWithTyping(ctx, "/settings"));
-
-  /**
-   * Токены и сравнение цен.
-   *
-   * Владелец хочет видеть, сколько токенов Betsy потратила за сегодня/неделю/
-   * всё, и сколько те же токены стоили бы на каждой модели из его таблицы.
-   * Первая часть — только токены; вторая — по каждой модели три суммы за те же
-   * три периода. Это не фактический расход по моделям: Gemma сейчас на Free
-   * Tier, а DeepSeek/GLM — платные.
-   */
-  const buildCostReport = (): string => {
-    const table = loadPrices();
-    const periods = [
-      ["Сегодня", usageStats(1).total],
-      ["7 дней", usageStats(7).total],
-      ["Всего", usageStats(36500).total],
-    ] as const;
-
-    const lines: string[] = ["Токены Betsy:"];
-    for (const [title, s] of periods) {
-      const total = s.prompt + s.completion;
-      lines.push(
-        `${title}: вход ${formatTokens(s.prompt)}, выход ${formatTokens(s.completion)}, всего ${formatTokens(total)}`,
-      );
-    }
-
-    lines.push("", "Сколько это стоило бы:");
-    for (const model of REFERENCE_MODELS) {
-      const price = resolvePrice(model.key, table.prices) ?? model;
-      const costs = periods.map(([, s]) => formatUsd(costUsd(s.prompt, s.completion, price) ?? 0));
-      lines.push(`${model.label}: сегодня ${costs[0]} · 7 дней ${costs[1]} · всего ${costs[2]}`);
-    }
-
-    lines.push("", "Считаются все токены Betsy; цены — по выбранной модели.");
-    return lines.join("\n");
-  };
 
   bot.command("cost", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
   bot.command("tokens", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
