@@ -136,6 +136,12 @@ export interface LLMRouterConfig {
   providers?: Record<string, ProviderAccount>;
   /** Через сколько секунд снова спрашивать основную модель. Для тестов и подстройки. */
   primary_retry_after_ms?: number;
+  /**
+   * Куда отдавать фактический расход токенов. Модель приходит как
+   * `provider/model`, числа — из `usage` провайдера. Ошибки колбэка не должны
+   * ронять ход: счётчик — наблюдатель, а не участник.
+   */
+  onUsage?: (model: string, prompt: number, completion: number) => void;
 }
 
 /** Один кандидат в цепочке: кто это и каким клиентом к нему ходить. */
@@ -358,6 +364,14 @@ export class LLMRouter {
       try {
         const result = await attempt(candidate.client);
         this.markAnswered(kind, candidate, fellBack);
+        const usage = (result as { usage?: { promptTokens?: number; completionTokens?: number } } | undefined)?.usage;
+        if (usage && this.config.onUsage) {
+          try {
+            this.config.onUsage(candidate.ref, usage.promptTokens ?? 0, usage.completionTokens ?? 0);
+          } catch (err) {
+            console.error("usage:", err instanceof Error ? err.message : err);
+          }
+        }
         return result;
       } catch (err) {
         if (!this.isRetryable(err)) throw err;

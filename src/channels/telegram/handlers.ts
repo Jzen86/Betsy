@@ -6,6 +6,8 @@ import { sendVideoNote } from "./video.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { usageStats } from "../../core/memory/usage.js";
+import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens } from "../../core/pricing.js";
 /** Max Telegram message length. */
 const MAX_MSG_LEN = 4096;
 
@@ -540,6 +542,7 @@ export function registerHandlers(
     .setMyCommands([
       { command: "settings", description: "Настройки" },
       { command: "status", description: "Статус" },
+      { command: "cost", description: "Расход токенов и цена" },
       { command: "help", description: "Помощь" },
       { command: "voice", description: "Ответить голосом" },
       { command: "selfie", description: "Селфи" },
@@ -603,6 +606,58 @@ export function registerHandlers(
   bot.command("study", (ctx) => handleWithTyping(ctx, "/study"));
   // /settings
   bot.command("settings", (ctx) => handleWithTyping(ctx, "/settings"));
+
+  /**
+   * Расход токенов и цена — по фактическому `usage` каждой сессии модели.
+   *
+   * Считаем три окна (день/неделя/всё) и разбивку по моделям. Цены — из
+   * встроенной таблицы, владелец может переопределить их в
+   * `~/.betsy/files/prices.json`, когда переключит модели.
+   */
+  const buildCostReport = (): string => {
+    const table = loadPrices();
+    const periods = [
+      ["Сегодня", usageStats(1)],
+      ["7 дней", usageStats(7)],
+      ["Всего", usageStats(36500)],
+    ] as const;
+
+    const lines: string[] = ["Расход токенов:"];
+    for (const [label, s] of periods) {
+      let cost = 0;
+      let unknown = false;
+      for (const m of s.byModel) {
+        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
+        if (c === undefined) unknown = true;
+        else cost += c;
+      }
+      const total = s.total.prompt + s.total.completion;
+      lines.push(
+        `${label}: вход ${formatTokens(s.total.prompt)} / выход ${formatTokens(s.total.completion)} ` +
+          `(всего ${formatTokens(total)}), ходов ${s.total.turns} — ${formatUsd(cost)}${unknown ? " + неизвестные" : ""}`,
+      );
+    }
+
+    const all = periods[2][1];
+    if (all.byModel.length) {
+      lines.push("", "По моделям (всего):");
+      for (const m of all.byModel.slice(0, 5)) {
+        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
+        lines.push(
+          `  ${m.model}: ${formatTokens(m.prompt)} / ${formatTokens(m.completion)} — ${c === undefined ? "цена неизвестна" : formatUsd(c)}`,
+        );
+      }
+      if (all.byModel.length > 5) lines.push(`  … ещё ${all.byModel.length - 5}`);
+    } else {
+      lines.push("", "Пока пусто — счёт пойдёт с этого хода.");
+    }
+
+    lines.push("", table.source === "file" ? `Цены: ${table.file}` : "Цены: встроенные (Google/opencode)");
+    return lines.join("\n");
+  };
+
+  bot.command("cost", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
+  bot.command("tokens", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
 
   // /mode удалён 04.12.2026: рамка одна — компаньон.
 

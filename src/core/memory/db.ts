@@ -157,6 +157,17 @@ export function getDB(dbPath?: string): Database.Database {
     installed_at INTEGER NOT NULL DEFAULT (unixepoch())
   )`);
 
+  // Расход токенов по каждому вызову модели. Раньше цифры жили только в
+  // журнале и умирали вместе с ротацией; теперь калькулятор читает базу.
+  db.exec(`CREATE TABLE IF NOT EXISTS usage (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         INTEGER NOT NULL DEFAULT (unixepoch()),
+    model      TEXT NOT NULL,
+    prompt     INTEGER NOT NULL DEFAULT 0,
+    completion INTEGER NOT NULL DEFAULT 0
+  )`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage(ts)");
+
   return db;
 }
 

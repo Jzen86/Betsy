@@ -18,6 +18,7 @@ import { selfConfigTool } from "./core/tools/self-config.js";
 import { SchedulerService } from "./core/tools/scheduler.js";
 import { SchedulerStore } from "./core/tools/scheduler-store.js";
 import { getDB } from "./core/memory/db.js";
+import { recordUsage } from "./core/memory/usage.js";
 import { primeStudyTimer, runStudyIfDue } from "./core/memory/study-runner.js";
 import { createOpenRouterClient } from "./core/llm/providers/openrouter.js";
 import type { LLMClient } from "./core/llm/types.js";
@@ -90,6 +91,7 @@ async function main() {
         strong_model: llmConfig.strong?.model ?? llmConfig.fast.model,
         fallback_models: llmConfig.fallback_models,
         providers: (config as any).providers,
+        onUsage: recordUsage,
       });
     } else {
       llm = new LLMRouter({
@@ -99,6 +101,7 @@ async function main() {
         strong_model: llmConfig.strong_model,
         fallback_models: llmConfig.fallback_models,
         providers: (config as any).providers,
+        onUsage: recordUsage,
       });
     }
     console.log("✅ LLM подключён");

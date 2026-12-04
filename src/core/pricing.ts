@@ -1,0 +1,110 @@
+import fs from "node:fs";
+import path from "node:path";
+import { getConfigDir } from "./config.js";
+
+/**
+ * Цены за 1M токенов (USD). Вход/выход и, если провайдер отдаёт, кеш.
+ *
+ * Встроенные значения — снимок models.dev на 04.12.2026 для текущих моделей:
+ * Google (gemma бесплатна в AI Studio, gemini-lite платная) и шлюз opencode.
+ * Владелец может переопределить любую строку в `~/.betsy/files/prices.json`:
+ * плоский объект `{"модель": {"in": 0.3, "out": 1.2}}`, ключ — полный
+ * `provider/model` или голое имя. Это важно, когда он переключит модели.
+ */
+export interface ModelPrice {
+  in: number;
+  out: number;
+  cache?: number;
+}
+
+export const DEFAULT_PRICES: Record<string, ModelPrice> = {
+  "opencode/deepseek-v4.1-flash": { in: 0.3, out: 1.2, cache: 0.006 },
+  "opencode/glm-5.3-flash": { in: 0.15, out: 0.5, cache: 0.03 },
+  "google/gemma-4-26b-a4b-it": { in: 0, out: 0 },
+  "google/gemini-3.1-flash-lite": { in: 0.25, out: 1.5, cache: 0.025 },
+  "google/gemini-3.5-flash-lite": { in: 0.3, out: 2.5, cache: 0.03 },
+  "google/gemini-3.8-flash-lite-tts": { in: 0.3, out: 2.5 },
+};
+
+export interface PriceTable {
+  prices: Record<string, ModelPrice>;
+  source: "file" | "builtin";
+  file: string;
+  updatedAt?: string;
+}
+
+function priceFile(): string {
+  return path.join(getConfigDir(), "files", "prices.json");
+}
+
+function validPrice(v: unknown): v is ModelPrice {
+  if (!v || typeof v !== "object") return false;
+  const p = v as Record<string, unknown>;
+  return typeof p.in === "number" && typeof p.out === "number" && Number.isFinite(p.in) && Number.isFinite(p.out);
+}
+
+/** Встроенные цены + необязательные переопределения из файла. */
+export function loadPrices(): PriceTable {
+  const file = priceFile();
+  const prices: Record<string, ModelPrice> = { ...DEFAULT_PRICES };
+  let source: "file" | "builtin" = "builtin";
+  let updatedAt: string | undefined;
+
+  try {
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      let changed = false;
+      for (const [key, value] of Object.entries(raw)) {
+        if (key.startsWith("_")) continue;
+        if (!validPrice(value)) continue;
+        prices[key.toLowerCase()] = {
+          in: value.in,
+          out: value.out,
+          ...(typeof value.cache === "number" ? { cache: value.cache } : {}),
+        };
+        changed = true;
+      }
+      if (changed) {
+        source = "file";
+        updatedAt = fs.statSync(file).mtime.toISOString().slice(0, 10);
+      }
+    }
+  } catch (err) {
+    console.error("prices:", err instanceof Error ? err.message : err);
+  }
+
+  return { prices, source, file, updatedAt };
+}
+
+/** Найти цену по полному `provider/model`, голому имени или его концу. */
+export function resolvePrice(model: string, table: Record<string, ModelPrice>): ModelPrice | undefined {
+  const key = String(model ?? "").toLowerCase().trim();
+  if (!key) return undefined;
+  if (table[key]) return table[key];
+
+  const bare = key.includes("/") ? key.split("/").slice(1).join("/") : key;
+  if (table[bare]) return table[bare];
+
+  // Последний шанс: модель могла прийти с суффиксом варианта.
+  for (const [k, v] of Object.entries(table)) {
+    if (k === bare || k.endsWith(`/${bare}`) || bare.endsWith(`/${k}`)) return v;
+  }
+  return undefined;
+}
+
+/** Стоимость одного вызова в долларах; без цены — undefined. */
+export function costUsd(prompt: number, completion: number, price: ModelPrice | undefined): number | undefined {
+  if (!price) return undefined;
+  return (Math.max(0, prompt) / 1_000_000) * price.in + (Math.max(0, completion) / 1_000_000) * price.out;
+}
+
+export function formatUsd(value: number): string {
+  if (value === 0) return "$0";
+  if (value < 0.01) return `$${value.toFixed(4)}`;
+  if (value < 1) return `$${value.toFixed(3)}`;
+  return `$${value.toFixed(2)}`;
+}
+
+export function formatTokens(value: number): string {
+  return Math.round(value).toLocaleString("ru-RU");
+}
