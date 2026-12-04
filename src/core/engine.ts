@@ -7,6 +7,7 @@ import { searchKnowledge } from "./memory/knowledge.js";
 import { searchHistory, formatHistoryHits } from "./memory/history.js";
 import { saveMessage, loadHistory, extractText } from "./memory/conversations.js";
 import { compactHistory } from "./memory/compaction.js";
+import { trimHistoryToUserBoundary } from "./memory/trim.js";
 import { LLMUnavailableError } from "./llm/router.js";
 import { isSmallTalk, RP_MODEL, RP_PROVIDER, RP_ROUTER } from "./llm/chat-route.js";
 import { parseDsmlToolCalls } from "./llm/dsml.js";
@@ -401,10 +402,13 @@ export class Engine {
     }
     let history = this.histories.get(userId)!;
 
-    // Hard truncation: if history is still too large after compaction, keep only recent messages
+    // Hard truncation: if history is still too large after compaction, keep only recent messages.
+    // Режем по границе реплики человека: иначе первым может оказаться tool-ответ
+    // без парного вызова, и провайдер отвечает 400 (см. memory/trim.ts).
     if (history.length > MAX_HISTORY * 2) {
-      console.log(JSON.stringify({ tag: "engine:hard_truncate", userId, before: history.length, kept: MAX_HISTORY }));
-      history = history.slice(-MAX_HISTORY);
+      const before = history.length;
+      history = trimHistoryToUserBoundary(history, MAX_HISTORY);
+      console.log(JSON.stringify({ tag: "engine:hard_truncate", userId, before, kept: history.length }));
       this.histories.set(userId, history);
     };
 
