@@ -71,6 +71,18 @@ function normalizeWords(text: string): string[] {
   return text.toLowerCase().match(/[a-zа-яё0-9]+/g) ?? [];
 }
 
+/** Служебные и пустые сообщения в выдачу не берём: это не воспоминания. */
+function isNoise(content: string): boolean {
+  const text = String(content ?? "").trim();
+  return (
+    !text ||
+    text.startsWith("/") ||
+    text.includes("📚 Сессия") ||
+    text.includes("⚠️ Основная модель") ||
+    text === "[тишина]"
+  );
+}
+
 /**
  * Корни для поиска.
  *
@@ -129,7 +141,7 @@ export function rankHistory(
 
   for (const row of rows) {
     const content = String(row.content ?? "");
-    if (!content) continue;
+    if (isNoise(content)) continue;
     const words = normalizeWords(content);
     let score = 0;
     for (const root of roots) {
@@ -206,15 +218,17 @@ function neighborRows(
     )
     .all(timestamp, limit) as Array<{ role: string; content: string; timestamp: number }>;
 
-  const mapped = rows.map((row) => {
-    const { text, truncated } = messageText(row.content, Math.min(maxChars, 600));
-    return {
-      role: row.role === "user" ? ("user" as const) : ("assistant" as const),
-      timestamp: row.timestamp,
-      text,
-      truncated,
-    };
-  });
+  const mapped = rows
+    .filter((row) => !isNoise(row.content))
+    .map((row) => {
+      const { text, truncated } = messageText(row.content, Math.min(maxChars, 600));
+      return {
+        role: row.role === "user" ? ("user" as const) : ("assistant" as const),
+        timestamp: row.timestamp,
+        text,
+        truncated,
+      };
+    });
   return direction === "before" ? mapped.reverse() : mapped;
 }
 
