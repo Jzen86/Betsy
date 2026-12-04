@@ -33,6 +33,35 @@ export interface PriceTable {
   updatedAt?: string;
 }
 
+/**
+ * Модели, которые владелец рассматривает, — с его таблицы цен 04.12.2026.
+ *
+ * Это не «цены того, кто ответил», а справочник для сценария: `Betsy
+ * потратила N токенов, сколько это стоило бы на такой-то модели`. Поэтому
+ * `default` — платная Gemma 4 26B, а не бесплатная: по умолчанию считаем
+ * «как если бы платили». Бесплатные варианты тоже есть.
+ */
+export interface ReferencePrice extends ModelPrice {
+  label?: string;
+}
+
+export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
+  default: { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
+  "gemma-4-26b": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
+  "gemma-4-26b-free": { in: 0, out: 0, label: "Gemma 4 26B A4B (бесплатно)" },
+  "gemma-4-31b": { in: 0.1, out: 0.34, label: "Gemma 4 31B" },
+  "gemma-4-31b-free": { in: 0, out: 0, label: "Gemma 4 31B (бесплатно)" },
+  "gpt-6-luna": { in: 0.1, out: 0.5, label: "GPT-6 Luna" },
+  luna: { in: 0.1, out: 0.5, label: "GPT-6 Luna" },
+  "gpt-6-lunapro": { in: 0.1, out: 0.5, label: "GPT-6 LunaPro" },
+  "gpt-5-nano": { in: 0.05, out: 0.4, label: "GPT-5 Nano" },
+  "gpt-4.1-nano": { in: 0.1, out: 0.4, label: "GPT-4.1 Nano" },
+  "gemma-3-4b": { in: 0.04, out: 0.05, label: "Gemma 3 4B" },
+  "gemma-3-12b": { in: 0.05, out: 0.15, label: "Gemma 3 12B" },
+  "gemma-3-27b": { in: 0.08, out: 0.16, label: "Gemma 3 27B" },
+  "gpt-4o-mini": { in: 0.15, out: 0.6, label: "GPT-4o-mini" },
+};
+
 function priceFile(): string {
   return path.join(getConfigDir(), "files", "prices.json");
 }
