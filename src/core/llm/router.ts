@@ -208,6 +208,33 @@ export class LLMRouter {
   }
 
   /**
+   * Клиент под произвольную модель вида `provider/model`.
+   *
+   * Нужен фоновым задачам (учебная сессия), которым нужна конкретная модель,
+   * а не маршрут fast/strong. Учитывает расход в `onUsage`, иначе такие вызовы
+   * выпадали бы из `/cost`.
+   */
+  forModel(ref: string): LLMClient {
+    const { provider, model } = parseModelRef(ref, this.config.provider);
+    const client = this.clientFor(provider, model, false);
+    const modelRef = `${provider}/${model}`;
+    const report = (res: LLMResponse): LLMResponse => {
+      if (res.usage) {
+        try {
+          this.config.onUsage?.(modelRef, res.usage.promptTokens, res.usage.completionTokens);
+        } catch {
+          // счётчик — наблюдатель, не участник
+        }
+      }
+      return res;
+    };
+    return {
+      chat: async (messages, tools) => report(await client.chat(messages, tools)),
+      chatStream: async (messages, onChunk, tools) => report(await client.chatStream(messages, onChunk, tools)),
+    };
+  }
+
+  /**
    * Разговорный клиент — тот, что «Гемини для болтовни».
    *
    * Без ключа или без провайдера бросает: движок ловит и уходит на `fast()`,

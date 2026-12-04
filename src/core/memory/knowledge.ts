@@ -29,21 +29,45 @@ export function addKnowledge(
  * Returns up to `limit` matching rows ordered by relevance.
  */
 export function searchKnowledge(query: string, limit = 5): KnowledgeRow[] {
-  if (!query.trim()) return [];
+  const terms = ftsTerms(query);
+  if (!terms.length) return [];
 
   const db = getDB();
+  const match = terms.map((t) => `"${t}"*`).join(" OR ");
   const rows = db
     .prepare(
       `SELECT k.id, k.topic, k.insight, k.source, k.confidence, k.timestamp
        FROM knowledge_fts fts
        JOIN knowledge k ON k.id = fts.rowid
        WHERE knowledge_fts MATCH ?
-       ORDER BY rank
+       ORDER BY bm25(knowledge_fts), k.confidence DESC, k.timestamp DESC
        LIMIT ?`,
     )
-    .all(query, limit) as KnowledgeRow[];
+    .all(match, limit) as KnowledgeRow[];
 
   return rows;
+}
+
+/** Служебные слова, которые только раздувают OR-запрос. */
+const FTS_STOPWORDS = new Set([
+  "что", "как", "это", "мне", "тебя", "если", "или", "для", "при", "без", "был", "была", "было",
+  "есть", "вот", "ещё", "уже", "только", "про", "всё", "она", "они", "его", "её", "так", "там",
+  "тут", "чем", "кто", "где", "когда", "почему", "зачем", "можно", "нужно", "надо", "очень",
+  "просто", "себе", "меня", "нас", "вас", "вам", "ваш", "наш", "мой", "твой", "свой", "оно",
+]);
+
+/**
+ * Из длинной реплики — OR-запрос по содержательным словам.
+ *
+ * Раньше в MATCH уходила вся фраза, а FTS5 по умолчанию требует все слова
+ * сразу: обычное «а помнишь, что мы говорили про сервер?» не находило ничего.
+ * Теперь слова идут через OR, с префиксом (`"сервер"*` ловит «сервера»,
+ * «сервере»), без стоп-слов и без служебных символов FTS.
+ */
+function ftsTerms(query: string): string[] {
+  const words = query.toLowerCase().match(/[a-zа-яё0-9]{3,}/gi) ?? [];
+  const unique = [...new Set(words.filter((w) => !FTS_STOPWORDS.has(w)))];
+  return unique.slice(0, 12);
 }
 
 /**

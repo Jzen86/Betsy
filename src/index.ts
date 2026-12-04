@@ -20,7 +20,6 @@ import { SchedulerStore } from "./core/tools/scheduler-store.js";
 import { getDB } from "./core/memory/db.js";
 import { recordUsage } from "./core/memory/usage.js";
 import { primeStudyTimer, runStudyIfDue } from "./core/memory/study-runner.js";
-import { createOpenRouterClient } from "./core/llm/providers/openrouter.js";
 import type { LLMClient } from "./core/llm/types.js";
 import type { Channel } from "./channels/types.js";
 import { sshTool } from "./core/tools/ssh.js";
@@ -315,8 +314,15 @@ async function main() {
     const studyIntervalMs = (config.memory?.study_interval_min ?? 30) * 60_000;
     const studyModel = config.memory?.study_model;
     const studyClients: LLMClient[] = [];
-    if (studyModel && apiKey) {
-      studyClients.push(createOpenRouterClient({ apiKey, model: studyModel }));
+    if (studyModel) {
+      try {
+        studyClients.push(llm.forModel(studyModel));
+      } catch (err) {
+        console.error(
+          `❌ study: модель "${studyModel}" не собралась, работаю на fast:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
     }
     studyClients.push(llm.fast());
 
