@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { usageStats } from "../../core/memory/usage.js";
-import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens, REFERENCE_PRICES, type ModelPrice, type ReferencePrice } from "../../core/pricing.js";
+import { loadPrices, resolvePrice, costUsd, formatUsd, formatTokens } from "../../core/pricing.js";
 /** Max Telegram message length. */
 const MAX_MSG_LEN = 4096;
 
@@ -608,59 +608,64 @@ export function registerHandlers(
   bot.command("settings", (ctx) => handleWithTyping(ctx, "/settings"));
 
   /**
-   * Токены и цена — без разбивки по моделям.
+   * Токены и деньги: общие итоги за день/неделю/всё, затем разбивка по
+   * текущим моделям с их собственной ценой.
    *
-   * Владельцу важно «сколько всего ушло» и «сколько это стоило бы на
-   * выбранной модели», а не кто именно ответил. Поэтому суммы общие, а цена —
-   * одна: по умолчанию платная Gemma 4 26B, можно выбрать `/cost luna`,
-   * `/cost gemma-4-26b-free` или задать своё `/cost 0.10 0.50` (за 1M).
+   * Модель ответа не меняет: Gemma работает на Google Free Tier, поэтому её
+   * токены стоят $0; платными в реальном счёте выходят только DeepSeek/GLM
+   * (инструменты) и Gemini (фолбэки). Никаких «сценариев» тут нет — это факт.
    */
-  const buildCostReport = (arg = ""): string => {
+  const buildCostReport = (): string => {
     const table = loadPrices();
-    const refs: Record<string, ReferencePrice> = { ...REFERENCE_PRICES, ...table.prices };
-    const raw = String(arg ?? "").trim();
-
-    let price: ModelPrice | undefined;
-    let label = "";
-    const custom = raw.match(/^(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)$/);
-    if (custom) {
-      price = { in: Number(custom[1].replace(",", ".")), out: Number(custom[2].replace(",", ".")) };
-      label = "своя цена";
-    } else if (raw) {
-      price = resolvePrice(raw, refs);
-      label = raw;
-    } else {
-      price = resolvePrice("default", refs);
-      label = refs.default?.label ?? "default";
-    }
-
     const periods = [
       ["Сегодня", usageStats(1)],
       ["7 дней", usageStats(7)],
       ["Всего", usageStats(36500)],
     ] as const;
 
+    const moneyOf = (s: (typeof periods)[number][1]): { cost: number; unknown: boolean } => {
+      let cost = 0;
+      let unknown = false;
+      for (const m of s.byModel) {
+        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
+        if (c === undefined) unknown = true;
+        else cost += c;
+      }
+      return { cost, unknown };
+    };
+
     const lines: string[] = ["Токены Betsy:"];
     for (const [title, s] of periods) {
       const total = s.total.prompt + s.total.completion;
-      const cost = costUsd(s.total.prompt, s.total.completion, price);
+      const { cost, unknown } = moneyOf(s);
       lines.push(
         `${title}: вход ${formatTokens(s.total.prompt)}, выход ${formatTokens(s.total.completion)}, ` +
-          `всего ${formatTokens(total)}${cost === undefined ? "" : ` — ${formatUsd(cost)}`}`,
+          `всего ${formatTokens(total)} — ${formatUsd(cost)}${unknown ? " + неизвестные" : ""}`,
       );
     }
 
-    if (!price) {
-      lines.push("", `Цену «${raw}» не знаю. Своя: /cost 0.10 0.50 (за 1M).`);
+    const all = periods[2][1];
+    if (all.byModel.length) {
+      lines.push("", "По моделям (всего):");
+      for (const m of all.byModel.slice(0, 8)) {
+        const total = m.prompt + m.completion;
+        const c = costUsd(m.prompt, m.completion, resolvePrice(m.model, table.prices));
+        lines.push(
+          `  ${m.model}: вход ${formatTokens(m.prompt)}, выход ${formatTokens(m.completion)}, ` +
+            `всего ${formatTokens(total)} — ${c === undefined ? "цена неизвестна" : formatUsd(c)}`,
+        );
+      }
+      if (all.byModel.length > 8) lines.push(`  … ещё ${all.byModel.length - 8}`);
     } else {
-      lines.push("", `Цена: ${label} — $${price.in} / $${price.out} за 1M.`);
+      lines.push("", "Пока пусто — счёт пойдёт с этого хода.");
     }
-    lines.push("Другая: /cost luna, /cost gemma-4-26b-free (сейчас $0), /cost 0.10 0.50");
+
+    lines.push("", table.source === "file" ? `Цены: ${table.file}` : "Цены: встроенные (Google/opencode)");
     return lines.join("\n");
   };
 
-  bot.command("cost", (ctx) => ctx.reply(buildCostReport(ctx.match)).catch(() => {}));
-  bot.command("tokens", (ctx) => ctx.reply(buildCostReport(ctx.match)).catch(() => {}));
+  bot.command("cost", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
+  bot.command("tokens", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
 
   // /mode удалён 04.12.2026: рамка одна — компаньон.
 
