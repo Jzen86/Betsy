@@ -58,7 +58,7 @@ function formatUpdates(out: string): string {
   const names = out
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("Listing"))
+    .filter((line) => line && !line.startsWith("Listing") && !line.startsWith("WARNING") && line.includes("/"))
     .map((line) => line.split("/")[0])
   if (names.length === 0) return "нет"
   const head = names.slice(0, 5).join(", ")
