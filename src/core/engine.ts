@@ -3,7 +3,7 @@ import type { LLMClient, LLMMessage, LLMResponse, ContentPart, ToolDefinition } 
 import type { ToolRegistry } from "./tools/registry.js";
 import type { ToolResult } from "./tools/types.js";
 import { buildSystemPrompt, type PromptConfig } from "./prompt.js";
-import { searchKnowledge } from "./memory/knowledge.js";
+import { searchKnowledge, getRecentDailyNotes } from "./memory/knowledge.js";
 import { searchHistory, formatHistoryHits } from "./memory/history.js";
 import { saveMessage, loadHistory, extractText } from "./memory/conversations.js";
 import { compactHistory } from "./memory/compaction.js";
@@ -874,6 +874,19 @@ export class Engine {
       }
     } catch {
       // Memory not initialized yet — skip
+    }
+
+    // Ежедневные записи — последние два дня всегда перед ней, без поиска.
+    // Это её память, а не отчёт: подмешиваем отдельным блоком, чтобы поиск
+    // топ-5 не вытеснял вчерашний день техническими выводами.
+    try {
+      const notes = getRecentDailyNotes(2).reverse();
+      if (notes.length > 0) {
+        const daily = notes.map((n) => `[${n.topic}]\n${n.insight}`).join("\n\n");
+        prompt += `\n\n## Дневник — последние дни\n\n${daily}`;
+      }
+    } catch {
+      // Дневник ещё не создан — не повод ронять ход.
     }
 
     // Автопоиск по истории: чтобы «пруфы» про прошлое не зависели от слова

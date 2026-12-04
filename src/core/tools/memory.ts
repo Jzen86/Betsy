@@ -81,10 +81,9 @@ function handleList(): ToolResult {
 export const memoryTool: Tool = {
   name: "memory",
   description:
-    "Search, save, delete, or list entries in the knowledge base. " +
-    "Use action=search with a query to find relevant past knowledge, " +
-    "action=save to add new knowledge, action=delete to remove an entry, " +
-    "or action=list to see all entries.",
+    "Поиск и запись в базе знаний: старые дневные записи и выводы самообучения. " +
+    "Используй action=search, чтобы найти, что уже известно/что было в прошлые дни; " +
+    "action=save — сохранить важное; action=delete — удалить; action=list — посмотреть всё.",
   parameters: [
     { name: "action", type: "string", description: "One of: search, save, delete, list", required: true },
     { name: "query", type: "string", description: "Search query (required for action=search)" },

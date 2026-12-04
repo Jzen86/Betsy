@@ -430,7 +430,7 @@ function isDuplicate(insight: string, known: KnowledgeRow[]): boolean {
  * plain recency trim would delete the study insights first — exactly backwards.
  * Study rows keep the whole budget; everything else fills what's left.
  */
-function trimKnowledge(max: number): void {
+export function trimKnowledge(max: number): void {
   if (max <= 0) return;
   try {
     const db = getDB();
@@ -438,33 +438,33 @@ function trimKnowledge(max: number): void {
     if (total <= max) return;
 
     const studyRow = db
-      .prepare("SELECT COUNT(*) AS count FROM knowledge WHERE source IS ?")
-      .get(STUDY_SOURCE) as { count: number };
+      .prepare("SELECT COUNT(*) AS count FROM knowledge WHERE source IN (?, ?)")
+      .get(STUDY_SOURCE, "study_day") as { count: number };
     const studyCount = studyRow.count ?? 0;
     const studyKeep = Math.min(studyCount, max);
     const otherKeep = Math.max(0, max - studyKeep);
 
     db.prepare(
       `DELETE FROM knowledge
-       WHERE source IS ?
+       WHERE source IN (?, ?)
          AND id NOT IN (
            SELECT id FROM knowledge
-           WHERE source IS ?
+           WHERE source IN (?, ?)
            ORDER BY timestamp DESC, id DESC
            LIMIT ?
          )`,
-    ).run(STUDY_SOURCE, STUDY_SOURCE, studyKeep);
+    ).run(STUDY_SOURCE, "study_day", STUDY_SOURCE, "study_day", studyKeep);
 
     db.prepare(
       `DELETE FROM knowledge
-       WHERE source IS NOT ?
+       WHERE source NOT IN (?, ?)
          AND id NOT IN (
            SELECT id FROM knowledge
-           WHERE source IS NOT ?
+           WHERE source NOT IN (?, ?)
            ORDER BY timestamp DESC, id DESC
            LIMIT ?
          )`,
-    ).run(STUDY_SOURCE, STUDY_SOURCE, otherKeep);
+    ).run(STUDY_SOURCE, "study_day", STUDY_SOURCE, "study_day", otherKeep);
   } catch (err) {
     console.error("⚠️ study: не удалось почистить базу знаний:", err instanceof Error ? err.message : err);
   }

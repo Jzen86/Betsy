@@ -26,6 +26,17 @@ export interface HistoryHit {
   timestamp: number;
   text: string;
   truncated: boolean;
+  /** 1–3 сообщения до найденного: чтобы был виден контекст, а не обрывок. */
+  before?: HistoryNeighbor[];
+  /** 1–3 сообщения после найденного. */
+  after?: HistoryNeighbor[];
+}
+
+export interface HistoryNeighbor {
+  role: "user" | "assistant";
+  timestamp: number;
+  text: string;
+  truncated: boolean;
 }
 
 export interface HistorySearchOptions {
@@ -34,6 +45,8 @@ export interface HistorySearchOptions {
   limit?: number;
   offset?: number;
   maxChars?: number;
+  /** Сколько соседних сообщений до/после показывать (0–3, по умолчанию 2). */
+  context?: number;
 }
 
 export interface HistorySearchResult {
@@ -165,20 +178,82 @@ export function searchHistory(query: string, opts: HistorySearchOptions = {}): H
     .all(...(roleSql ? [since, roleSql] : [since])) as RankRow[];
 
   const { hits, roots } = rankHistory(rows, query, maxChars);
-  return { total: hits.length, hits: hits.slice(offset, offset + limit), roots };
+  const context = Math.min(Math.max(opts.context ?? 2, 0), 3);
+  const withContext = context > 0
+    ? hits.map((hit) => ({
+        ...hit,
+        before: neighborsBefore(db, hit.timestamp, context, maxChars),
+        after: neighborsAfter(db, hit.timestamp, context, maxChars),
+      }))
+    : hits;
+  return { total: hits.length, hits: withContext.slice(offset, offset + limit), roots };
 }
 
-/** Человеческий формат для промта: дата, кто сказал, и сообщение целиком. */
+function neighborRows(
+  db: ReturnType<typeof getDB>,
+  timestamp: number,
+  direction: "before" | "after",
+  limit: number,
+  maxChars: number,
+): HistoryNeighbor[] {
+  const rows = db
+    .prepare(
+      `SELECT role, content, timestamp FROM conversations
+       WHERE channel = 'telegram' AND role IN ('user', 'assistant')
+         AND timestamp ${direction === "before" ? "<" : ">"} ?
+       ORDER BY timestamp ${direction === "before" ? "DESC" : "ASC"}
+       LIMIT ?`,
+    )
+    .all(timestamp, limit) as Array<{ role: string; content: string; timestamp: number }>;
+
+  const mapped = rows.map((row) => {
+    const { text, truncated } = messageText(row.content, Math.min(maxChars, 600));
+    return {
+      role: row.role === "user" ? ("user" as const) : ("assistant" as const),
+      timestamp: row.timestamp,
+      text,
+      truncated,
+    };
+  });
+  return direction === "before" ? mapped.reverse() : mapped;
+}
+
+function neighborsBefore(
+  db: ReturnType<typeof getDB>,
+  timestamp: number,
+  limit: number,
+  maxChars: number,
+): HistoryNeighbor[] {
+  return neighborRows(db, timestamp, "before", limit, maxChars);
+}
+
+function neighborsAfter(
+  db: ReturnType<typeof getDB>,
+  timestamp: number,
+  limit: number,
+  maxChars: number,
+): HistoryNeighbor[] {
+  return neighborRows(db, timestamp, "after", limit, maxChars);
+}
+
+/** Человеческий формат для промта: дата, кто сказал, сообщение и соседи. */
 export function formatHistoryHits(result: HistorySearchResult, role: HistoryRole): string {
   if (result.hits.length === 0) {
     return "В истории за этот период ничего не нашлось по этим словам.";
   }
   const who = (r: "user" | "assistant") => (r === "user" ? "он" : "ты");
-  const lines = result.hits.map((h) => {
+  const fmt = (h: HistoryNeighbor | HistoryHit) => {
     const d = new Date(h.timestamp * 1000).toISOString().slice(5, 10).replace("-", ".");
     return `[${d} ${who(h.role)}] ${h.text}`;
+  };
+  const blocks = result.hits.map((h) => {
+    const before = (h.before ?? []).map(fmt);
+    const after = (h.after ?? []).map(fmt);
+    return [...before, `→ ${fmt(h)}  ← совпадение`, ...after].join("\n");
   });
   const order = role === "me" ? "его сообщения" : role === "you" ? "твои сообщения" : "оба голоса";
-  const cut = result.hits.some((h) => h.truncated) ? " (длинные обрезаны)" : "";
-  return `Нашлось ${result.total} (${order}, показаны ${result.hits.length})${cut}:\n${lines.join("\n")}`;
+  const cut = result.hits.some((h) => h.truncated || h.before?.some((x) => x.truncated) || h.after?.some((x) => x.truncated))
+    ? " (длинные обрезаны)"
+    : "";
+  return `Нашлось ${result.total} (${order}, показаны ${result.hits.length})${cut}:\n\n${blocks.join("\n\n")}`;
 }

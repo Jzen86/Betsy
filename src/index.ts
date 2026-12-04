@@ -19,7 +19,7 @@ import { SchedulerService } from "./core/tools/scheduler.js";
 import { SchedulerStore } from "./core/tools/scheduler-store.js";
 import { getDB } from "./core/memory/db.js";
 import { recordUsage } from "./core/memory/usage.js";
-import { runStudy } from "./core/memory/study-runner.js";
+import { runDailyStudy } from "./core/memory/daily-study.js";
 import type { LLMClient } from "./core/llm/types.js";
 import type { Channel } from "./channels/types.js";
 import { sshTool } from "./core/tools/ssh.js";
@@ -312,7 +312,6 @@ async function main() {
   // переживает перезапуск и не зависит от времени старта процесса.
   if (llm && config.telegram?.owner_id) {
     const ownerId = String(config.telegram.owner_id);
-    const studyIntervalMs = 24 * 60 * 60_000;
     const studyModel = config.memory?.study_model;
     const studyModels = [studyModel, ...(config.memory?.study_fallbacks ?? [])].filter(
       (m): m is string => Boolean(m),
@@ -336,29 +335,22 @@ async function main() {
       // Don't burn free fallback quota on junk insights when the balance is out.
       if (!learningEnabled || llm.mode === "degraded") return;
       try {
-        const result = await runStudy({
+        const result = await runDailyStudy({
           clients: studyClients,
           agentName: name,
-          ownerName: config.owner?.name,
           userId: ownerId,
-          learning: {
-            learningEnabled,
-            studyIntervalMs,
-            specialties: [],
-          },
           maxKnowledge: config.memory?.max_knowledge ?? 200,
         });
         if (result.error) {
           console.error("❌ study:", result.error);
           return;
         }
-        if (!result.ran || !result.report) return;
-        if (result.wrote) {
-          console.log("🧠 study:", result.topic);
-          await channels.get("telegram")?.send(ownerId, { text: result.report });
-        } else {
-          console.log("🧠 study: новых выводов нет —", result.reason ?? "без причины");
+        if (!result.wrote || !result.report) {
+          console.log("🧠 study: без записи —", result.report || "нет материала");
+          return;
         }
+        console.log("🧠 study:", result.topic);
+        await channels.get("telegram")?.send(ownerId, { text: result.report });
       } catch (err) {
         console.error("❌ study:", err instanceof Error ? err.message : err);
       }

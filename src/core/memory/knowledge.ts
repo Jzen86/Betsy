@@ -59,6 +59,33 @@ export function searchKnowledge(query: string, limit = 5): KnowledgeRow[] {
   return unique;
 }
 
+/** Дневные записи: последние N — для контекста, без поиска. */
+export function getRecentDailyNotes(limit = 2): KnowledgeRow[] {
+  const db = getDB();
+  return db
+    .prepare(
+      `SELECT id, topic, insight, source, confidence, timestamp
+       FROM knowledge
+       WHERE source = 'study_day'
+       ORDER BY timestamp DESC
+       LIMIT ?`,
+    )
+    .all(Math.max(1, limit)) as KnowledgeRow[];
+}
+
+/** Сохранить дневную запись, заменив запись за ту же дату (повторный запуск). */
+export function saveDailyNote(topic: string, insight: string): void {
+  const db = getDB();
+  const now = Math.floor(Date.now() / 1000);
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM knowledge WHERE source = 'study_day' AND topic = ?").run(topic);
+    db.prepare(
+      "INSERT INTO knowledge (topic, insight, source, confidence, timestamp) VALUES (?, ?, 'study_day', 1, ?)",
+    ).run(topic, insight, now);
+  });
+  tx();
+}
+
 /** Служебные слова, которые только раздувают OR-запрос. */
 const FTS_STOPWORDS = new Set([
   "что", "как", "это", "мне", "тебя", "если", "или", "для", "при", "без", "был", "была", "было",

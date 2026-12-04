@@ -14,10 +14,12 @@ export class RecallTool implements Tool {
   description =
     "Поиск по истории переписки — то, что уже говорили. Используй, когда он спрашивает " +
     "«помнишь…», ссылается на старое, или когда нужно вспомнить деталь, которой нет в текущем " +
-    "контексте. Ищи по словам из вопроса. Роль: если он говорит «я говорил / я сказал» — role=me " +
+    "контексте. Ищи по 1–4 значимым словам из вопроса; контекст держи в голове, а не в запросе. " +
+    "Роль: если он говорит «я говорил / я сказал» — role=me " +
     "(его сообщения); если «ты говорила / ты сказала» — role=you (твои); неясно — any. " +
-    "Выдача — это кандидаты: читай сообщения и решай, про тот ли смысл. Не то — переформулируй " +
-    "запрос или возьми следующие (offset), но не больше двух-трёх попыток.";
+    "Выдача — кандидаты вместе с соседними сообщениями до/после: читай их и решай, про тот ли " +
+    "смысл. Совпадение слова не доказательство. Не то — переформулируй запрос или возьми " +
+    "следующие (offset), но не больше двух-трёх попыток.";
 
   parameters: ToolParam[] = [
     {
@@ -50,6 +52,12 @@ export class RecallTool implements Tool {
       description: "Пропустить первые N находок, чтобы посмотреть дальше",
       required: false,
     },
+    {
+      name: "context",
+      type: "number",
+      description: "Сколько соседних сообщений до/после показать (0–3, по умолчанию 2)",
+      required: false,
+    },
   ];
 
   async execute(params: Record<string, unknown>): Promise<ToolResult> {
@@ -67,6 +75,7 @@ export class RecallTool implements Tool {
         days: typeof params.days === "number" ? params.days : undefined,
         limit: typeof params.limit === "number" ? params.limit : undefined,
         offset: typeof params.offset === "number" ? params.offset : undefined,
+        context: typeof params.context === "number" ? params.context : undefined,
       });
 
       const body = formatHistoryHits(result, role);
