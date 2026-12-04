@@ -19,7 +19,7 @@ import { SchedulerService } from "./core/tools/scheduler.js";
 import { SchedulerStore } from "./core/tools/scheduler-store.js";
 import { getDB } from "./core/memory/db.js";
 import { recordUsage } from "./core/memory/usage.js";
-import { primeStudyTimer, runStudyIfDue } from "./core/memory/study-runner.js";
+import { runStudy } from "./core/memory/study-runner.js";
 import type { LLMClient } from "./core/llm/types.js";
 import type { Channel } from "./channels/types.js";
 import { sshTool } from "./core/tools/ssh.js";
@@ -306,12 +306,13 @@ async function main() {
   }
 
   // --- Background study sessions (self-learning) -----------------------------
-  // Every STUDY_TICK_MS we ask the study model for ONE new insight, built from
-  // the knowledge base + the recent conversation. The model often answers
-  // "nothing new" and then nothing is written at all.
+  // Учебная сессия — раз в сутки в 00:00 UTC (04:00 Europe/Saratov).
+  // Не setInterval: после рестарта он сдвигал бы время на сутки вперёд.
+  // Здесь всегда считается ближайшая полночь UTC, поэтому расписание
+  // переживает перезапуск и не зависит от времени старта процесса.
   if (llm && config.telegram?.owner_id) {
     const ownerId = String(config.telegram.owner_id);
-    const studyIntervalMs = (config.memory?.study_interval_min ?? 30) * 60_000;
+    const studyIntervalMs = 24 * 60 * 60_000;
     const studyModel = config.memory?.study_model;
     const studyModels = [studyModel, ...(config.memory?.study_fallbacks ?? [])].filter(
       (m): m is string => Boolean(m),
@@ -329,17 +330,19 @@ async function main() {
     }
     studyClients.push(llm.fast());
 
+    const learningEnabled = config.memory?.learning_enabled ?? true;
+
     const runOneStudy = async () => {
       // Don't burn free fallback quota on junk insights when the balance is out.
-      if (llm.mode === "degraded") return;
+      if (!learningEnabled || llm.mode === "degraded") return;
       try {
-        const result = await runStudyIfDue({
+        const result = await runStudy({
           clients: studyClients,
           agentName: name,
           ownerName: config.owner?.name,
           userId: ownerId,
           learning: {
-            learningEnabled: config.memory?.learning_enabled ?? true,
+            learningEnabled,
             studyIntervalMs,
             specialties: [],
           },
@@ -361,12 +364,26 @@ async function main() {
       }
     };
 
-    primeStudyTimer();
-    const studyTimer = setInterval(runOneStudy, 5 * 60_000);
-    studyTimer.unref?.();
-    console.log(
-      `🧠 Самообучение: каждые ${studyIntervalMs / 60_000} мин, модель ${studyModels.join(" → ") || "fast"}`,
-    );
+    const scheduleNextStudy = () => {
+      const now = Date.now();
+      const next = new Date(now);
+      next.setUTCHours(0, 0, 0, 0);
+      if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1);
+      const delay = next.getTime() - now;
+      const timer = setTimeout(async () => {
+        try {
+          await runOneStudy();
+        } finally {
+          scheduleNextStudy();
+        }
+      }, delay);
+      timer.unref?.();
+      console.log(
+        `🧠 Самообучение: ежедневно в 04:00 (00:00 UTC), следующий запуск ${next.toISOString()}, модель ${studyModels.join(" → ") || "fast"}`,
+      );
+    };
+
+    scheduleNextStudy();
   }
 
   if (engine) {
