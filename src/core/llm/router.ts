@@ -215,7 +215,16 @@ export class LLMRouter {
    * выпадали бы из `/cost`.
    */
   forModel(ref: string): LLMClient {
-    const { provider, model } = parseModelRef(ref, this.config.provider);
+    // Принимаем и `google:model`, и `google/model`: первый — исторический
+    // формат цепочки, второй — как модель называют в конфигах и отчётах.
+    // Слэш превращаем в двоеточие только для известных провайдеров, иначе
+    // можно испортить имя модели вида `qwen/qwen3...`.
+    const head = ref.split("/")[0];
+    const normalized =
+      !ref.includes(":") && ["google", "opencode", "openrouter"].includes(head)
+        ? ref.replace("/", ":")
+        : ref;
+    const { provider, model } = parseModelRef(normalized, this.config.provider);
     const client = this.clientFor(provider, model, false);
     const modelRef = `${provider}/${model}`;
     const report = (res: LLMResponse): LLMResponse => {
