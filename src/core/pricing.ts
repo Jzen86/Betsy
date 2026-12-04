@@ -46,9 +46,10 @@ export interface ReferencePrice extends ModelPrice {
 }
 
 export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
-  default: { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
-  "gemma-4-26b": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
-  "gemma-4-26b-free": { in: 0, out: 0, label: "Gemma 4 26B A4B (бесплатно)" },
+  default: { in: 0, out: 0, label: "Gemma 4 26B A4B (Google Free Tier)" },
+  "gemma-4-26b": { in: 0, out: 0, label: "Gemma 4 26B A4B (Google Free Tier)" },
+  "gemma-4-26b-free": { in: 0, out: 0, label: "Gemma 4 26B A4B (Google Free Tier)" },
+  "gemma-4-26b-paid": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
   "gemma-4-31b": { in: 0.1, out: 0.34, label: "Gemma 4 31B" },
   "gemma-4-31b-free": { in: 0, out: 0, label: "Gemma 4 31B (бесплатно)" },
   "gpt-6-luna": { in: 0.1, out: 0.5, label: "GPT-6 Luna" },

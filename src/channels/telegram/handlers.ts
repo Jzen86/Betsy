@@ -655,7 +655,7 @@ export function registerHandlers(
     } else {
       lines.push("", `Цена: ${label} — $${price.in} / $${price.out} за 1M.`);
     }
-    lines.push("Другая: /cost luna, /cost gemma-4-26b-free, /cost 0.10 0.50");
+    lines.push("Другая: /cost luna, /cost gemma-4-26b-paid, /cost 0.10 0.50");
     return lines.join("\n");
   };
 
