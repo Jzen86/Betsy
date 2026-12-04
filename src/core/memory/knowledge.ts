@@ -43,9 +43,20 @@ export function searchKnowledge(query: string, limit = 5): KnowledgeRow[] {
        ORDER BY bm25(knowledge_fts), k.confidence DESC, k.timestamp DESC
        LIMIT ?`,
     )
-    .all(match, limit) as KnowledgeRow[];
+    .all(match, Math.max(limit * 3, limit)) as KnowledgeRow[];
 
-  return rows;
+  // В базе бывают записи с одинаковой темой (например, «его зовут Женя»
+  // трижды). Для промта важнее разнообразие: берём лучшую на тему.
+  const seenTopics = new Set<string>();
+  const unique: KnowledgeRow[] = [];
+  for (const row of rows) {
+    const key = row.topic.trim().toLowerCase();
+    if (seenTopics.has(key)) continue;
+    seenTopics.add(key);
+    unique.push(row);
+    if (unique.length >= limit) break;
+  }
+  return unique;
 }
 
 /** Служебные слова, которые только раздувают OR-запрос. */
