@@ -26,6 +26,7 @@ import type { Channel } from "./channels/types.js";
 import { sshTool } from "./core/tools/ssh.js";
 import { npmInstallTool } from "./core/tools/npm-install.js";
 import { ServerStatusTool } from "./core/tools/server-status.js";
+import { CostReportTool } from "./core/tools/cost-report.js";
 import { RecallTool } from "./core/tools/recall.js";
 import { RestartServiceTool } from "./core/tools/restart-service.js";
 import { SelfieTool } from "./core/tools/selfie.js";
@@ -134,6 +135,7 @@ async function main() {
   // подтверждение не нужно. Перезапуск — отдельный инструмент, только для двух
   // сервисов и только по флагу: это действие, а не наблюдение.
   tools.register(new ServerStatusTool());
+  tools.register(new CostReportTool());
   // Память по истории: ищет по словам, отдаёт сообщения целиком, роль — его/её.
   tools.register(new RecallTool());
   if (toolFlags.restart === true) tools.register(new RestartServiceTool());

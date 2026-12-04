@@ -102,6 +102,15 @@ const IMAGE_TOOLS = new Set(["selfie", "image_gen"]);
  */
 const CHAT_TOOL_NAMES = new Set(["selfie", "image_gen"]);
 
+/**
+ * Просьба про расход — всегда рабочий маршрут.
+ *
+ * Разговорная Gemma не получает инструменты, кроме кадров, а `token_report`
+ * живёт в рабочем маршруте. Без этого «сколько токенов потратили?» уходило бы
+ * в болтовню и она отвечала бы по памяти, а не по базе.
+ */
+const COST_INTENT = /(токен|расход|потрат|обходит|cost)/i;
+
 /** Подпись кадра в истории: по ней видно, что это её работа, а не фото владельца. */
 export const FRAME_MARK = "[Мой кадр";
 
@@ -373,7 +382,7 @@ export class Engine {
      */
     let llm = this.deps.llm.fast();
     let rpMode = false;
-    if (RP_ROUTER && msg.text && !(msg.images?.length)) {
+    if (RP_ROUTER && msg.text && !(msg.images?.length) && !COST_INTENT.test(msg.text)) {
       try {
         rpMode = await isSmallTalk(this.deps.llm.fast(), msg.text);
       } catch {
