@@ -606,8 +606,8 @@ export function registerHandlers(
   // /settings
   bot.command("settings", (ctx) => handleWithTyping(ctx, "/settings"));
 
-  bot.command("cost", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
-  bot.command("tokens", (ctx) => ctx.reply(buildCostReport()).catch(() => {}));
+  bot.command("cost", (ctx) => ctx.reply(buildCostReport(ctx.match)).catch(() => {}));
+  bot.command("tokens", (ctx) => ctx.reply(buildCostReport(ctx.match)).catch(() => {}));
 
   // /mode удалён 04.12.2026: рамка одна — компаньон.
 
