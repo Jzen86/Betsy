@@ -72,10 +72,9 @@ async function main() {
 
   console.log(`✅ Конфиг загружен: ${name}`);
 
-  // Рамка промта видна в бут-логе: /mode пишет конфиг и рестартит службу,
-  // и без этой строки нечем подтвердить, что рестарт подхватил новый режим.
-  const promptMode = config.agent?.mode ?? "assistant";
-  console.log(`🎭 Рамка промта: ${promptMode}`);
+  // Рамка одна — компаньон (ассистент удалён 04.12.2026). Строка в бут-логе
+  // остаётся, чтобы в журнале было видно, что собралось.
+  console.log(`🎭 Рамка промта: companion`);
 
   // Setup LLM
   const apiKey = getLLMApiKey(config);
@@ -232,7 +231,7 @@ async function main() {
     config: {
       name,
       gender: config.agent?.gender ?? "female",
-      mode: config.agent?.mode ?? "assistant",
+      mode: "companion",
       companionInstructions: config.agent?.companion_instructions,
       personality: {
         tone: personality.tone,

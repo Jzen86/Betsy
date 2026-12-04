@@ -15,12 +15,13 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("Тон: friendly");
   });
 
-  it("includes personality response style", () => {
+  it("не подмешивает ассистентский стиль ответов", () => {
     const prompt = buildSystemPrompt({
       name: "Бетси",
       personality: { responseStyle: "concise" },
     });
-    expect(prompt).toContain("Стиль ответов: concise");
+    // Длину и манеру задаёт рамка компаньона, а не продовый «стиль ответов».
+    expect(prompt).not.toContain("Стиль ответов: concise");
   });
 
   it("includes custom instructions", () => {
@@ -31,18 +32,18 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("Ты милая и игривая.");
   });
 
-  it("includes settings menu capability", () => {
+  it("включает настройки и скиллы компактно", () => {
     const prompt = buildSystemPrompt({ name: "Бетси" });
     expect(prompt).toContain("/settings");
-    expect(prompt).toContain("Стиль ответов");
-    expect(prompt).toContain("Напоминания");
+    expect(prompt).toContain("что можно поменять");
   });
 
-  it("includes tools list", () => {
+  it("перечисляет реальные инструменты, а не выключенные", () => {
     const prompt = buildSystemPrompt({ name: "Бетси" });
-    expect(prompt).toContain("shell");
-    expect(prompt).toContain("browser");
+    expect(prompt).toContain("server_status");
+    expect(prompt).toContain("selfie");
     expect(prompt).toContain("self_config");
+    expect(prompt).not.toContain("browser");
   });
 
   it("includes owner info when provided", () => {
@@ -87,12 +88,13 @@ describe("buildSystemPrompt — режим companion", () => {
     expect(prompt).toContain("любит глм");
   });
 
-  it("не тащит ассистентскую обвязку", () => {
+  it("не тащит ассистентскую манеру", () => {
     const prompt = buildSystemPrompt(companion);
-    expect(prompt).not.toContain("/settings");
     expect(prompt).not.toContain("Прогресс");
-    expect(prompt).not.toContain("Подключённые сервисы");
     expect(prompt).not.toContain("Навыки (скиллы)");
+    expect(prompt).not.toContain("Подключённые сервисы");
+    expect(prompt).not.toContain("Хайку");
+    expect(prompt).not.toContain("Луна");
   });
 
   it("запрещает сползание в ассистента", () => {
@@ -120,9 +122,10 @@ describe("buildSystemPrompt — режим companion", () => {
     expect(prompt).toContain("не выдавай желаемое за его признание");
   });
 
-  it("без флага режим остаётся ассистентским", () => {
+  it("без флага режим тоже компаньонский", () => {
     const prompt = buildSystemPrompt({ name: "Ева", personality: { tone: "t" } });
-    expect(prompt).toContain("/settings");
+    expect(prompt).toContain("не помощница");
+    expect(prompt).not.toContain("подруга и помощница");
   });
 
   it("companion_instructions перебивается текстом из конфига", () => {

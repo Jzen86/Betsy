@@ -57,11 +57,11 @@ const configSchema = z.object({
     name: z.string().default("Betsy"),
     gender: z.enum(["female", "male"]).default("female"),
     /**
-     * Рамка промта: `assistant` (историческая) или `companion` (разговор
-     * первичен, работа вторична). Переключается командой `/mode` в чате.
-     * Дефолт — assistant: без явного флага поведение не меняется.
+     * Рамка промта. 04.12.2026 осталась одна — `companion`; `assistant` удалён,
+     * ассистентские возможности перенесены в компаньонский промт.
+     * Поле читается только для совместимости со старыми конфигами.
      */
-    mode: z.enum(["assistant", "companion"]).default("assistant"),
+    mode: z.enum(["assistant", "companion"]).default("companion"),
     personality: personalitySchema,
     /** Текст персоны для режима companion. Пусто — берётся personality.*/
     companion_instructions: z.string().optional(),
