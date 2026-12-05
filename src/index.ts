@@ -76,6 +76,7 @@ async function main() {
   // Рамка одна — компаньон (ассистент удалён 04.12.2026). Строка в бут-логе
   // остаётся, чтобы в журнале было видно, что собралось.
   console.log(`🎭 Рамка промта: companion`);
+  console.log(`🧩 Вариант промта: ${config.agent?.prompt_variant ?? "code"}`);
 
   // Setup LLM
   const apiKey = getLLMApiKey(config);
