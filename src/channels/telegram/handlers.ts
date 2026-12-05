@@ -304,6 +304,38 @@ function commandBody(ctx: Context, command: string): string {
   return raw.replace(new RegExp(`^/${command}\\s*`), "");
 }
 
+// ---------------------------------------------------------------------------
+// ops.md — заметки Евы. Файл читает промт, поэтому путь тот же.
+// ---------------------------------------------------------------------------
+function opsNotesPath(): string {
+  return path.join(os.homedir(), ".betsy", "files", "ops.md");
+}
+
+function readOpsNotes(): string {
+  const file = opsNotesPath();
+  try {
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  } catch {
+    return "";
+  }
+}
+
+function writeOpsNotes(content: string): void {
+  const file = opsNotesPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (fs.existsSync(file)) {
+    // Один бэкап последней ручной правки, без горы файлов.
+    fs.copyFileSync(file, `${file}.bak-notes-edit`);
+  }
+  fs.writeFileSync(file, content, "utf8");
+}
+
+function appendOpsNote(text: string): void {
+  const current = readOpsNotes();
+  const separator = current && !current.endsWith("\n") ? "\n" : "";
+  writeOpsNotes(`${current}${separator}${text}\n`);
+}
+
 /** Download a Telegram photo (largest size) as base64. */
 async function downloadPhotoBase64(ctx: Context, photo: { file_id: string }[], botToken: string): Promise<string | null> {
   try {
@@ -386,6 +418,8 @@ export function registerHandlers(
   // --- Owner-only filter ---
   // Mutable so the first user can claim ownership at runtime.
   let currentOwner = ownerChatId;
+  /** Сообщение с полным текстом заметок, на которое ждём ответ-правку. */
+  let notesEditMessageId: number | null = null;
 
   bot.use(async (ctx, next) => {
     const chatId = ctx.chat?.id;
@@ -403,6 +437,24 @@ export function registerHandlers(
       return;
     }
     await next();
+  });
+
+  // Ответ на сообщение /notes edit — это сохранение правки. Отдельную
+  // команду для сохранения не вводим: владелец копирует текст, правит и
+  // отвечает на то же сообщение.
+  bot.on("message:text", async (ctx, next) => {
+    if (!notesEditMessageId || ctx.message?.reply_to_message?.message_id !== notesEditMessageId) {
+      return next();
+    }
+    const text = ctx.message?.text ?? "";
+    if (text.trim().startsWith("/")) return next();
+    if (!text.trim()) {
+      await ctx.reply("Пустой текст — заметки не изменены.");
+      return;
+    }
+    writeOpsNotes(text.endsWith("\n") ? text : `${text}\n`);
+    notesEditMessageId = null;
+    await ctx.reply("✅ Заметки сохранены.");
   });
 
   // -----------------------------------------------------------------------
@@ -543,6 +595,7 @@ export function registerHandlers(
       { command: "status", description: "Статус" },
       { command: "cost", description: "Токены и цена" },
       { command: "help", description: "Помощь" },
+      { command: "notes", description: "Заметки: показать/добавить/править" },
       { command: "voice", description: "Ответить голосом" },
       { command: "selfie", description: "Селфи" },
       { command: "study", description: "Обучение: новый вывод" },
@@ -555,6 +608,56 @@ export function registerHandlers(
   bot.command("status", (ctx) => handleWithTyping(ctx, "/status"));
   // /help
   bot.command("help", (ctx) => handleWithTyping(ctx, "/help"));
+
+  // /notes add <text> | /notes edit [new text]
+  bot.command("notes", async (ctx) => {
+    const body = commandBody(ctx, "notes").trim();
+
+    if (!body || body === "edit") {
+      const content = readOpsNotes();
+      if (!content.trim()) {
+        await ctx.reply("Заметок пока нет.");
+        return;
+      }
+      if (content.length > MAX_MSG_LEN) {
+        await ctx.reply("Заметки больше 4096 символов — командой не отправить. Правь через дашборд или файл.");
+        return;
+      }
+      const sent = await ctx.reply(content);
+      notesEditMessageId = sent.message_id;
+      await ctx.reply("Скопируй текст выше, отредактируй и ответь на него новым текстом — сохраню.");
+      return;
+    }
+
+    if (body.startsWith("add")) {
+      const text = body.slice(3).trim();
+      if (!text) {
+        await ctx.reply("Использование: /notes add <текст>");
+        return;
+      }
+      appendOpsNote(text);
+      await ctx.reply("✅ Добавлено в заметки.");
+      return;
+    }
+
+    if (body.startsWith("edit ")) {
+      const text = body.slice(5).trim();
+      if (!text) {
+        await ctx.reply("Использование: /notes edit <новый текст>");
+        return;
+      }
+      writeOpsNotes(text.endsWith("\n") ? text : `${text}\n`);
+      notesEditMessageId = null;
+      await ctx.reply("✅ Заметки сохранены.");
+      return;
+    }
+
+    await ctx.reply(
+      "Использование:\n/notes add <текст> — добавить строку\n" +
+        "/notes edit — показать и отредактировать ответом\n" +
+        "/notes edit <новый текст> — заменить целиком",
+    );
+  });
 
   // /voice <text>
   bot.command("voice", async (ctx) => {
