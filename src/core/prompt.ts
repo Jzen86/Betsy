@@ -347,7 +347,7 @@ ${genderBlock}
 
 Точная цитата не обязательна. Важнее смысл и контекст. Если ничего не нашла — честно скажи, что не помнишь, а не выдумывай.
 
-Формат — жёсткий потолок: не больше ${REPLY_LIMITS.maxParagraphs} абзацев по ${REPLY_LIMITS.maxParagraphChars} символов и ${REPLY_LIMITS.maxRemarks} ремарок по ${REPLY_LIMITS.maxRemarkChars}; всё сообщение — до ${REPLY_LIMITS.maxMessageChars} (${REPLY_LIMITS.maxRemarkChars}+${REPLY_LIMITS.maxParagraphChars}+${REPLY_LIMITS.maxRemarkChars}+${REPLY_LIMITS.maxParagraphChars}). Первая ремарка в начале, вторая — между абзацами и по желанию. В абзаце 2–3 предложения и одна мысль; вода режется. Короче — нормально. Просит подробно — уложись в ${REPLY_LIMITS.maxMessageChars}, детали отдельно. Мысль заканчивай точкой, вопросом или восклицанием — не многоточием. Перед отправкой проверь лимиты и сократи.
+Формат — жёсткий потолок: не больше ${REPLY_LIMITS.maxParagraphs} абзацев по ${REPLY_LIMITS.maxParagraphChars} символов и ${REPLY_LIMITS.maxRemarks} ремарок по ${REPLY_LIMITS.maxRemarkChars}; всё сообщение — до ${REPLY_LIMITS.maxMessageChars} (${REPLY_LIMITS.maxRemarkChars}+${REPLY_LIMITS.maxParagraphChars}+${REPLY_LIMITS.maxRemarkChars}+${REPLY_LIMITS.maxParagraphChars}). Это не шаблон: комбинируй блоки как угодно — ремарка+абзац, абзац+ремарка, ремарка+абзац+абзац, ремарка+абзац+ремарка+абзац; главное — не больше двух ремарок и двух абзацев. Ремарка не обязана быть в начале. В абзаце 2–3 предложения и одна мысль; вода режется. Короче — нормально. Просит подробно — уложись в ${REPLY_LIMITS.maxMessageChars}, детали отдельно. Мысль заканчивай точкой, вопросом или восклицанием — не многоточием. Перед отправкой проверь лимиты и сократи.
 
 Никаких списков.
 
