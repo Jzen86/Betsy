@@ -3,6 +3,7 @@ import type { LLMClient, LLMMessage, LLMResponse, ContentPart, ToolDefinition } 
 import type { ToolRegistry } from "./tools/registry.js";
 import type { ToolResult } from "./tools/types.js";
 import { buildSystemPrompt, type PromptConfig } from "./prompt.js";
+import { analyzeReply, enforceReplyFormat, needsReplyFormatting, splitServicePrefix, REPLY_LIMITS } from "./reply-format.js";
 import { searchKnowledge, getRecentDailyNotes } from "./memory/knowledge.js";
 import { searchHistory, formatHistoryHits } from "./memory/history.js";
 import { saveMessage, loadHistory, extractText } from "./memory/conversations.js";
@@ -227,22 +228,19 @@ export function safeForUser(text: string | undefined | null, where = "final"): s
  * текста. Просьба «пиши коротко» в характере не сработала: длинного было
  * много, и модель выкладывала его целиком. Поэтому предел проверяется в коде,
  * а не берётся на честное слово: длинный ответ переписывается один раз, и
- * если всё равно длинный — режется с честной пометкой.
+ * если всё равно длинный — режется по границам.
  *
- * Порог поднят 23.11 (было 900/1400): владелец попросил «длинный ответ,
- * длиннее чем обычно» и получил три строки. 1500 — это примерно экран
- * телефона, дальше уже не ответ, а простыня; сжатие теперь просит 8–10 строк,
- * а не три, потому что «три» от фактов оставляло только заголовки.
+ * 05.12.2026 владелец снова уточнил формат и дал точную арифметику: максимум
+ * две ремарки по 50 символов и два абзаца по 150, то есть 400 символов на
+ * сообщение. Это потолок, а не цель; прежнюю вилку 500–650 Gemma игнорировала
+ * (живые ответы 917/824/736/783). Проверка и обрезка теперь структурные —
+ * `reply-format.ts`, а не порог по всей длине.
  *
- * Снижен 04.12.2026 (1500 → 800), затем возвращён к 1500 в тот же день:
- * владелец уточнил, что длина — это окно (300–500, 600–750, 1000–1500),
- * а не точное число. Жёстко сжимаем только то, что вышло за верхнее окно;
- * внутри окон решает промт. Ниже 800 подробный ответ резался бы зря.
- *
- * Подробности при этом не теряются: они уже в заметках (`ops.md`), куда
- * задания велят писать.
+ * `MAX_CHAT_CHARS` оставлен для совместимости и равен потолку сообщения.
+ * `HARD_CHAT_CHARS` — аварийный обрез для `clipForChat`, он не участвует в
+ * обычном ответе.
  */
-export const MAX_CHAT_CHARS = 1500;
+export const MAX_CHAT_CHARS = REPLY_LIMITS.maxMessageChars;
 export const HARD_CHAT_CHARS = 3000;
 
 /** Обрезает по границе строки/предложения, чтобы не рвать слово. */
@@ -942,29 +940,47 @@ export class Engine {
   }
 
   /**
-   * Укорачивает ответ для чата. Один запрос; если и он вернул длинно — режем.
+   * Приводит ответ к формату чата: 2 ремарки по 50, 2 абзаца по 150, всего 400.
    *
    * 04.12.2026: старый промт просил «вывод, главное и что делать» — это была
    * ассистентская манера, и вместо её ответа в чат приезжал сухой отчёт с
    * пунктами. Теперь просим сократить тот же текст, сохранив голос; если
-   * модель всё равно вернула отчёт — отдаём исходный ответ (обрезанный по
-   * границе), чтобы в чат не попадал чужой жанр.
+   * модель всё равно вернула отчёт — отдаём исходный ответ, приведённый к
+   * лимитам, чтобы в чат не попадал чужой жанр.
+   *
+   * 05.12.2026: проверка структурная (`reply-format.ts`), а не по общей длине:
+   * Gemma игнорировала 500–650 и выдавала 900–1300. Если она или компрессор
+   * всё равно выходят за потолок, `enforceReplyFormat` режет по границам.
    */
   private async shorten(text: string): Promise<string> {
-    if (text.length <= MAX_CHAT_CHARS) return text;
-    console.log(JSON.stringify({ tag: "engine:too_long", chars: text.length }));
+    if (!needsReplyFormatting(text)) return text;
+
+    const before = analyzeReply(text);
+    console.log(JSON.stringify({
+      tag: "engine:too_long",
+      chars: before.total,
+      remarks: before.remarks,
+      paragraphs: before.paragraphs,
+      why: before.problems,
+    }));
+
+    // Служебную строку роутера не отдаём компрессору: она не её текст.
+    const { prefix, body } = splitServicePrefix(text);
+    const source = body || text;
+    const attach = (formatted: string) => (prefix ? `${prefix}${formatted}` : formatted);
+
     try {
       const response = await this.deps.llm.fast().chat([
         {
           role: "system",
           content:
-            "Ты сокращаешь её готовый ответ для мессенджера. Сохраняешь её голос и манеру. Ничего не добавляешь и не анализируешь.",
+            "Ты редактируешь её готовый ответ для мессенджера. Сохраняешь её голос и манеру. Ничего не добавляешь и не анализируешь.",
         },
         {
           role: "user",
           content:
-            "Сократи этот текст до 1000–1200 символов, 3–4 абзаца. Это тот же её ответ, только короче: сохрани обращение, тон, манеру и главную мысль; убери повторы и лишние детали. Ничего не добавляй и не анализируй: без заголовков, списков, слов «вывод», «суть», «что делать» и без советов. Если в начале есть служебная строка про недоступную модель — оставь её как есть.\n\n" +
-            text,
+            `Перепиши этот текст в жёсткий формат: максимум ${REPLY_LIMITS.maxRemarks} ремарки по ${REPLY_LIMITS.maxRemarkChars} символов, максимум ${REPLY_LIMITS.maxParagraphs} абзаца по ${REPLY_LIMITS.maxParagraphChars} символов. Всё сообщение — максимум ${REPLY_LIMITS.maxMessageChars} символов. Это тот же её ответ, только короче: сохрани обращение, тон, манеру и главную мысль; убери повторы и лишние детали. Ничего не добавляй и не анализируй: без заголовков, списков, слов «вывод», «суть», «что делать» и без советов.\n\n` +
+            source,
         },
       ]);
       const short = (response.text ?? "").trim();
@@ -972,14 +988,16 @@ export class Engine {
         // Если компрессор всё-таки ушёл в отчёт — лучше её живой текст.
         if (/^\s*(вывод|суть|что делать|итог)\s*:/im.test(short) || /^#{1,3}\s/m.test(short)) {
           console.log(JSON.stringify({ tag: "engine:shorten_report", chars: short.length }));
-          return clipForChat(text);
+          return attach(enforceReplyFormat(source));
         }
-        return short.length > HARD_CHAT_CHARS ? clipForChat(short) : short;
+        // Компрессор мог сам дописать служебную строку — не дублируем префикс.
+        const compact = splitServicePrefix(short).body || short;
+        return attach(enforceReplyFormat(compact));
       }
     } catch (err) {
       console.error("Shorten failed:", err);
     }
-    return clipForChat(text);
+    return attach(enforceReplyFormat(source));
   }
 
   /** Execute a single tool by name. Returns full ToolResult. */  private async executeTool(name: string, args: Record<string, unknown>, userId?: string): Promise<ToolResult> {
