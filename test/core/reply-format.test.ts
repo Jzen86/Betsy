@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   analyzeReply,
   enforceReplyFormat,
+  finishReply,
   needsReplyFormatting,
   REPLY_LIMITS,
   splitServicePrefix,
@@ -79,5 +80,23 @@ describe("жёсткий формат реплики", () => {
     expect(out.startsWith("⚠️")).toBe(true);
     const stats = analyzeReply(out);
     expect(stats.over).toBe(false);
+  });
+
+  it("не оставляет обрыв мысли на многоточии", () => {
+    const text = "Первая мысль закончена. Вторая мысль оборвалась на самом интересном…";
+    const out = finishReply(text);
+    expect(out).toBe("Первая мысль закончена.");
+  });
+
+  it("не трогает законченную реплику", () => {
+    const text = "*(тихо хмыкает)*\n\nПервая мысль. Вторая мысль.";
+    expect(finishReply(text)).toBe(text);
+  });
+
+  it("закрывает хвост без предложения, но без многоточия", () => {
+    const text = "Короткая реплика без точки в конце…";
+    const out = finishReply(text);
+    expect(out.endsWith("…")).toBe(false);
+    expect(out.endsWith(".")).toBe(true);
   });
 });

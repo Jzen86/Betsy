@@ -3,7 +3,7 @@ import type { LLMClient, LLMMessage, LLMResponse, ContentPart, ToolDefinition } 
 import type { ToolRegistry } from "./tools/registry.js";
 import type { ToolResult } from "./tools/types.js";
 import { buildSystemPrompt, type PromptConfig } from "./prompt.js";
-import { analyzeReply, enforceReplyFormat, needsReplyFormatting, splitServicePrefix, REPLY_LIMITS } from "./reply-format.js";
+import { analyzeReply, enforceReplyFormat, finishReply, needsReplyFormatting, splitServicePrefix, REPLY_LIMITS } from "./reply-format.js";
 import { searchKnowledge, getRecentDailyNotes } from "./memory/knowledge.js";
 import { searchHistory, formatHistoryHits } from "./memory/history.js";
 import { saveMessage, loadHistory, extractText } from "./memory/conversations.js";
@@ -953,9 +953,11 @@ export class Engine {
    * всё равно выходят за потолок, `enforceReplyFormat` режет по границам.
    */
   private async shorten(text: string): Promise<string> {
-    if (!needsReplyFormatting(text)) return text;
+    // Даже если по длине всё хорошо, обрыв на многоточии — не ответ.
+    const cleaned = finishReply(text);
+    if (!needsReplyFormatting(cleaned)) return cleaned;
 
-    const before = analyzeReply(text);
+    const before = analyzeReply(cleaned);
     console.log(JSON.stringify({
       tag: "engine:too_long",
       chars: before.total,
@@ -965,8 +967,8 @@ export class Engine {
     }));
 
     // Служебную строку роутера не отдаём компрессору: она не её текст.
-    const { prefix, body } = splitServicePrefix(text);
-    const source = body || text;
+    const { prefix, body } = splitServicePrefix(cleaned);
+    const source = body || cleaned;
     const attach = (formatted: string) => (prefix ? `${prefix}${formatted}` : formatted);
 
     try {
@@ -974,12 +976,16 @@ export class Engine {
         {
           role: "system",
           content:
-            "Ты редактируешь её готовый ответ для мессенджера. Сохраняешь её голос и манеру. Ничего не добавляешь и не анализируешь.",
+            "Ты редактируешь её готовый ответ для мессенджера. Сохраняешь её голос, обращение и манеру. Ничего не добавляешь и не анализируешь.",
         },
         {
           role: "user",
           content:
-            `Перепиши этот текст в жёсткий формат: максимум ${REPLY_LIMITS.maxRemarks} ремарки по ${REPLY_LIMITS.maxRemarkChars} символов, максимум ${REPLY_LIMITS.maxParagraphs} абзаца по ${REPLY_LIMITS.maxParagraphChars} символов. Всё сообщение — максимум ${REPLY_LIMITS.maxMessageChars} символов. Это тот же её ответ, только короче: сохрани обращение, тон, манеру и главную мысль; убери повторы и лишние детали. Ничего не добавляй и не анализируй: без заголовков, списков, слов «вывод», «суть», «что делать» и без советов.\n\n` +
+            `Перепиши текст в жёсткий формат:
+- до ${REPLY_LIMITS.maxRemarks} ремарок, каждая строго в виде *(короткий жест)*, не длиннее ${REPLY_LIMITS.maxRemarkChars} символов;
+- до ${REPLY_LIMITS.maxParagraphs} абзацев, каждый не длиннее ${REPLY_LIMITS.maxParagraphChars} символов; в каждом 2–3 законченных предложения и одна мысль;
+- всё сообщение — не длиннее ${REPLY_LIMITS.maxMessageChars} символов; стремись к 300–350, чтобы остался запас.
+Каждая мысль должна быть закончена. Не обрывай фразу, не ставь многоточие в конце и не оставляй незаконченных предложений: если не влезает — убери деталь или переформулируй короче. Не заканчивай реплику многоточием. Без заголовков, списков, слов «вывод», «суть», «что делать» и без советов.\n\n` +
             source,
         },
       ]);
@@ -988,16 +994,16 @@ export class Engine {
         // Если компрессор всё-таки ушёл в отчёт — лучше её живой текст.
         if (/^\s*(вывод|суть|что делать|итог)\s*:/im.test(short) || /^#{1,3}\s/m.test(short)) {
           console.log(JSON.stringify({ tag: "engine:shorten_report", chars: short.length }));
-          return attach(enforceReplyFormat(source));
+          return attach(enforceReplyFormat(finishReply(source)));
         }
         // Компрессор мог сам дописать служебную строку — не дублируем префикс.
         const compact = splitServicePrefix(short).body || short;
-        return attach(enforceReplyFormat(compact));
+        return attach(enforceReplyFormat(finishReply(compact)));
       }
     } catch (err) {
       console.error("Shorten failed:", err);
     }
-    return attach(enforceReplyFormat(source));
+    return attach(enforceReplyFormat(finishReply(source)));
   }
 
   /** Execute a single tool by name. Returns full ToolResult. */  private async executeTool(name: string, args: Record<string, unknown>, userId?: string): Promise<ToolResult> {

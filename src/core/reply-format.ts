@@ -155,6 +155,65 @@ function clipRemark(text: string): string {
   return `*(${clipVisible(inner, REPLY_LIMITS.maxRemarkChars - 4)})*`;
 }
 
+/**
+ * Убирает обрыв мысли в конце абзаца.
+ *
+ * Живой случай 05.12: после включения лимита 400 компрессор стал заканчивать
+ * реплику «...если нам…», «...чтобы просто…» — мысль обрывалась, и это читалось
+ * как запинка. Здесь последнее многоточие в конце абзаца отрезается вместе с
+ * незаконченным хвостом: остаётся последнее законченное предложение. Если его
+ * нет — хвост закрывается точкой, но многоточия в конце не остаётся.
+ */
+function closeThought(text: string): string {
+  const stripped = text.replace(/(?:\.{3}|…)+\s*$/u, "").trimEnd();
+  if (!stripped) return "";
+
+  const sentenceEnd = Math.max(
+    stripped.lastIndexOf("."),
+    stripped.lastIndexOf("!"),
+    stripped.lastIndexOf("?"),
+  );
+  if (sentenceEnd >= 20) return stripped.slice(0, sentenceEnd + 1).trimEnd();
+
+  const clause = Math.max(
+    stripped.lastIndexOf(","),
+    stripped.lastIndexOf(";"),
+    stripped.lastIndexOf(":"),
+    stripped.lastIndexOf("—"),
+  );
+  if (clause >= 20) return `${stripped.slice(0, clause).trimEnd()}.`;
+
+  return `${stripped}.`;
+}
+
+/** Страховка от обрыва: не даёт реплике закончиться многоточием. */
+export function finishReply(text: string): string {
+  const { prefix, body } = splitServicePrefix(text);
+  if (!body) return text;
+
+  const blocks = splitReplyBlocks(body);
+  let changed = false;
+  const cleaned: string[] = [];
+
+  for (const block of blocks) {
+    if (block.kind === "remark") {
+      cleaned.push(block.text);
+      continue;
+    }
+    if (!/(?:\.{3}|…)\s*$/u.test(block.text)) {
+      cleaned.push(block.text);
+      continue;
+    }
+    const finished = closeThought(block.text);
+    changed = true;
+    if (finished) cleaned.push(finished);
+  }
+
+  if (!changed) return text;
+  const result = cleaned.join("\n\n");
+  return prefix ? `${prefix}${result}` : result;
+}
+
 function clipParagraph(text: string): string {
   return clipVisible(text, REPLY_LIMITS.maxParagraphChars);
 }
