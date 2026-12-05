@@ -58,6 +58,7 @@ export interface ReferenceModel extends ReferencePrice {
 export const REFERENCE_MODELS: ReferenceModel[] = [
   { key: "qwen4-35b-a3b", label: "Qwen4 35B A3B", in: 0.06, out: 0.36 },
   { key: "qwen-plus", label: "Qwen-Plus", in: 0.26, out: 0.78 },
+  { key: "gemma-4-26b", label: "Gemma 4 26B A4B", in: 0.07, out: 0.22 },
 ];
 
 export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
@@ -66,6 +67,8 @@ export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
   qwen4: { in: 0.06, out: 0.36, label: "Qwen4 35B A3B" },
   "qwen-plus": { in: 0.26, out: 0.78, label: "Qwen-Plus" },
   qwen: { in: 0.26, out: 0.78, label: "Qwen-Plus" },
+  "gemma-4-26b": { in: 0.07, out: 0.22, label: "Gemma 4 26B A4B" },
+  "gemma-26b": { in: 0.07, out: 0.22, label: "Gemma 4 26B A4B" },
 };
 
 function priceFile(): string {
