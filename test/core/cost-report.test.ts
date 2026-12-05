@@ -11,11 +11,8 @@ describe("findReferenceModel", () => {
     expect(findReferenceModel("qwen plus")?.key).toBe("qwen-plus");
   });
 
-  it("понимает небрежное «GEMA 26B»", () => {
-    expect(findReferenceModel("GEMA 26B")?.key).toBe("gemma-4-26b");
-  });
-
   it("не выдумывает незнакомую модель", () => {
+    expect(findReferenceModel("gemma 26b")).toBeUndefined();
     expect(findReferenceModel("qwen 99b")).toBeUndefined();
   });
 });
