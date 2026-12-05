@@ -630,7 +630,7 @@ export class Engine {
             });
             continue;
           }
-          const text = safeText || "Запуталась в вызове и ничего не сделала. Повтори, пожалуйста.";
+          const text = await this.shorten(safeText || "Запуталась в вызове и ничего не сделала. Повтори, пожалуйста.");
           history.push({ role: "assistant", content: text });
           saveMessage(userId, msg.channelName, "assistant", text);
           return { text, mediaUrl: lastMediaUrl, mediaPath: lastMediaPath };
@@ -638,7 +638,7 @@ export class Engine {
 
         // Check 1: Token budget — if context is too large, stop the loop
         if (response.usage && response.usage.promptTokens > MAX_PROMPT_TOKENS) {
-          const text = safeText || "Достигнут лимит контекста. Вот что удалось найти.";
+          const text = await this.shorten(safeText || "Достигнут лимит контекста. Вот что удалось найти.");
           history.push({ role: "assistant", content: text });
           saveMessage(userId, msg.channelName, "assistant", text);
           console.log(JSON.stringify({
@@ -831,7 +831,7 @@ export class Engine {
           ...history,
         ];
         const recoveryResponse = await llm.chat(recoveryMessages);
-        const text = safeForUser(recoveryResponse.text, "recovery") || "Прости, что-то у меня зависло. Повтори, пожалуйста!";
+        const text = await this.shorten(safeForUser(recoveryResponse.text, "recovery") || "Прости, что-то у меня зависло. Повтори, пожалуйста!");
         history.push({ role: "assistant", content: text });
         saveMessage(userId, msg.channelName, "assistant", text);
         return { text };
