@@ -2,8 +2,9 @@
  * Жёсткий формат её реплики в мессенджере.
  *
  * Решение владельца 05.12.2026: сообщение — не больше 400 видимых символов,
- * из них максимум две ремарки по 50 и два абзаца по 150. Это потолок, а не
- * цель: короче можно, длиннее — нет.
+ * из них одна ремарка по 50 и два абзаца по 175. Это потолок, а не цель:
+ * короче можно, длиннее — нет. Ремарка — первая, в начале; в деловом ответе
+ * её можно пропустить.
  *
  * Почему проверка в коде, а не только в промте: Gemma игнорировала прежние
  * 500–650 и выдавала 900–1300 символов текста. Живые пять ответов 15:09–15:21
@@ -16,10 +17,10 @@
  */
 
 export const REPLY_LIMITS = {
-  maxRemarks: 2,
+  maxRemarks: 1,
   maxRemarkChars: 50,
   maxParagraphs: 2,
-  maxParagraphChars: 150,
+  maxParagraphChars: 175,
   maxMessageChars: 400,
 } as const;
 
@@ -244,6 +245,6 @@ export function enforceReplyFormat(text: string): string {
     }
   }
 
-  const result = kept.join("\n\n");
+  const result = finishReply(kept.join("\n\n"));
   return prefix ? `${prefix}${result}` : result;
 }

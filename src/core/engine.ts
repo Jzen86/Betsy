@@ -970,6 +970,9 @@ export class Engine {
     const { prefix, body } = splitServicePrefix(cleaned);
     const source = body || cleaned;
     const attach = (formatted: string) => (prefix ? `${prefix}${formatted}` : formatted);
+    const remarkRule = REPLY_LIMITS.maxRemarks === 1
+      ? `одна ремарка в начале, строго в виде *(короткий жест)*, не длиннее ${REPLY_LIMITS.maxRemarkChars} символов (в деловом ответе можно без неё)`
+      : `до ${REPLY_LIMITS.maxRemarks} ремарок, каждая строго в виде *(короткий жест)*, не длиннее ${REPLY_LIMITS.maxRemarkChars} символов`;
 
     try {
       const response = await this.deps.llm.fast().chat([
@@ -982,9 +985,9 @@ export class Engine {
           role: "user",
           content:
             `Перепиши текст в жёсткий формат:
-- до ${REPLY_LIMITS.maxRemarks} ремарок, каждая строго в виде *(короткий жест)*, не длиннее ${REPLY_LIMITS.maxRemarkChars} символов;
+- ${remarkRule};
 - до ${REPLY_LIMITS.maxParagraphs} абзацев, каждый не длиннее ${REPLY_LIMITS.maxParagraphChars} символов; в каждом 2–3 законченных предложения и одна мысль;
-- всё сообщение — не длиннее ${REPLY_LIMITS.maxMessageChars} символов; стремись к 300–350, чтобы остался запас.
+- всё сообщение — не длиннее ${REPLY_LIMITS.maxMessageChars} символов; стремись к 340–390 и не оставляй куцые абзацы, если в исходнике есть детали.
 Это потолок, а не шаблон: блоки комбинируй свободно, не добавляй ремарки и абзацы ради количества.
 Каждая мысль должна быть закончена. Не обрывай фразу, не ставь многоточие в конце и не оставляй незаконченных предложений: если не влезает — убери деталь или переформулируй короче. Не заканчивай реплику многоточием. Без заголовков, списков, слов «вывод», «суть», «что делать» и без советов.\n\n` +
             source,

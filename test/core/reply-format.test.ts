@@ -16,13 +16,12 @@ describe("жёсткий формат реплики", () => {
     const text = [
       "*(тихо хмыкает, чуть склонив голову)*",
       "Короткая мысль. Второе предложение.",
-      "*(улыбается, отводит взгляд)*",
       "Ещё одна мысль на пару предложений.",
     ].join("\n\n");
 
     const stats = analyzeReply(text);
     expect(stats.over).toBe(false);
-    expect(stats.remarks).toBe(2);
+    expect(stats.remarks).toBe(1);
     expect(stats.paragraphs).toBe(2);
     expect(stats.total).toBeLessThanOrEqual(REPLY_LIMITS.maxMessageChars);
     expect(needsReplyFormatting(text)).toBe(false);
