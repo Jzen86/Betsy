@@ -237,6 +237,7 @@ async function main() {
       gender: config.agent?.gender ?? "female",
       mode: "companion",
       companionInstructions: config.agent?.companion_instructions,
+      promptVariant: config.agent?.prompt_variant,
       personality: {
         tone: personality.tone,
         responseStyle: personality.style,

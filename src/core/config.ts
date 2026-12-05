@@ -65,6 +65,8 @@ const configSchema = z.object({
     personality: personalitySchema,
     /** Текст персоны для режима companion. Пусто — берётся personality.*/
     companion_instructions: z.string().optional(),
+    /** Вариант статического промта из ~/.betsy/files/prompt-variants/<name>.md. */
+    prompt_variant: z.string().optional(),
   }).default({ name: "Betsy" }),
 
   owner: z.object({

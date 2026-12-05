@@ -22,6 +22,8 @@ export interface PromptConfig {
   };
   /** Текст персоны: единственная рамка — companion. */
   companionInstructions?: string;
+  /** Имя файла-варианта в ~/.betsy/files/prompt-variants/ (без .md); пусто/code — текущий код. */
+  promptVariant?: string;
   personalitySliders?: Record<string, number>;
   owner?: {
     name?: string;
@@ -249,6 +251,22 @@ function buildCompanionPrompt(config: PromptConfig, userMessage?: string, connec
   const gender = config.gender ?? "female";
   const genderBlock = buildGenderBlock(gender);
 
+  // Вариант промта — полный статический снимок из files/prompt-variants.
+  // Динамику (заметки, время, текущий запрос) добавляем так же, как в коде,
+  // поэтому вариант не замораживает состояние и не ломает инструменты.
+  const variant = loadPromptVariant(config.promptVariant);
+  if (variant) {
+    let prompt = variant;
+    syncCompanionPromptFile(prompt);
+    if (connectedServices && connectedServices.length > 0) {
+      prompt += `\n\n## Подключённые сервисы\n\nУ него подключены: ${connectedServices.join(", ")}. Для запросов к ним — \`http\`, просто URL: заголовок Authorization подставляется сам, не указывай его.`;
+    }
+    prompt += opsNotesBlock();
+    prompt += `\n\n## Сейчас\n\n${buildClock()}\n\n${buildMomentState()}`;
+    if (userMessage) prompt += `\n\n## Текущий запрос\n\n${userMessage}`;
+    return prompt;
+  }
+
   let prompt = `Ты — ${name}.
 
 ## Кто ты
@@ -425,6 +443,27 @@ ${genderBlock}
  * Пишется без «Текущего запроса», иначе менялся бы на каждом сообщении.
  */
 let lastSyncedPrompt = "";
+let lastVariantNotice = "";
+
+function loadPromptVariant(name?: string): string | null {
+  if (!name || name === "code") return null;
+  const file = path.join(getConfigDir(), "files", "prompt-variants", `${name}.md`);
+  try {
+    const text = fs.readFileSync(file, "utf8").trim();
+    if (!text) throw new Error("empty");
+    if (lastVariantNotice !== name) {
+      lastVariantNotice = name;
+      console.log(`🧩 Промт-вариант: ${name} (${file})`);
+    }
+    return text;
+  } catch {
+    if (lastVariantNotice !== `missing:${name}`) {
+      lastVariantNotice = `missing:${name}`;
+      console.error(`⚠️ Промт-вариант "${name}" не найден (${file}), работаю на коде`);
+    }
+    return null;
+  }
+}
 
 function syncCompanionPromptFile(prompt: string): void {
   try {
