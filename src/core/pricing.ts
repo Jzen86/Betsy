@@ -56,36 +56,19 @@ export interface ReferenceModel extends ReferencePrice {
  * модели», а не фактический расход по ней.
  */
 export const REFERENCE_MODELS: ReferenceModel[] = [
-  { key: "gemma-4-26b-free", label: "Gemma 4 26B A4B (бесплатно)", in: 0, out: 0 },
-  { key: "gemma-4-26b", label: "Gemma 4 26B A4B", in: 0.04704, out: 0.1695 },
-  { key: "gemma-4-31b-free", label: "Gemma 4 31B (бесплатно)", in: 0, out: 0 },
-  { key: "gemma-4-31b", label: "Gemma 4 31B", in: 0.1, out: 0.34 },
-  { key: "gpt-6-lunapro", label: "GPT-6 LunaPro", in: 0.1, out: 0.5 },
-  { key: "gpt-6-luna", label: "GPT-6 Luna", in: 0.1, out: 0.5 },
-  { key: "gpt-5-nano", label: "GPT-5 Nano", in: 0.05, out: 0.4 },
-  { key: "gpt-4.1-nano", label: "GPT-4.1 Nano", in: 0.1, out: 0.4 },
-  { key: "gemma-3-4b", label: "Gemma 3 4B", in: 0.04, out: 0.05 },
-  { key: "gemma-3-12b", label: "Gemma 3 12B", in: 0.05, out: 0.15 },
-  { key: "gemma-3-27b", label: "Gemma 3 27B", in: 0.08, out: 0.16 },
-  { key: "gpt-4o-mini", label: "GPT-4o-mini", in: 0.15, out: 0.6 },
+  { key: "qwen4-35b-a3b", label: "Qwen4 35B A3B", in: 0.06, out: 0.36 },
+  { key: "qwen-plus", label: "Qwen-Plus", in: 0.26, out: 0.78 },
+  { key: "gemma-4-26b", label: "Gemma 4 26B A4B", in: 0.07, out: 0.22 },
 ];
 
 export const REFERENCE_PRICES: Record<string, ReferencePrice> = {
-  default: { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
-  "gemma-4-26b": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
-  "gemma-4-26b-paid": { in: 0.04704, out: 0.1695, label: "Gemma 4 26B A4B (платно)" },
-  "gemma-4-26b-free": { in: 0, out: 0, label: "Gemma 4 26B A4B (Google Free Tier)" },
-  "gemma-4-31b": { in: 0.1, out: 0.34, label: "Gemma 4 31B" },
-  "gemma-4-31b-free": { in: 0, out: 0, label: "Gemma 4 31B (бесплатно)" },
-  "gpt-6-luna": { in: 0.1, out: 0.5, label: "GPT-6 Luna" },
-  luna: { in: 0.1, out: 0.5, label: "GPT-6 Luna" },
-  "gpt-6-lunapro": { in: 0.1, out: 0.5, label: "GPT-6 LunaPro" },
-  "gpt-5-nano": { in: 0.05, out: 0.4, label: "GPT-5 Nano" },
-  "gpt-4.1-nano": { in: 0.1, out: 0.4, label: "GPT-4.1 Nano" },
-  "gemma-3-4b": { in: 0.04, out: 0.05, label: "Gemma 3 4B" },
-  "gemma-3-12b": { in: 0.05, out: 0.15, label: "Gemma 3 12B" },
-  "gemma-3-27b": { in: 0.08, out: 0.16, label: "Gemma 3 27B" },
-  "gpt-4o-mini": { in: 0.15, out: 0.6, label: "GPT-4o-mini" },
+  default: { in: 0.26, out: 0.78, label: "Qwen-Plus" },
+  "qwen4-35b-a3b": { in: 0.06, out: 0.36, label: "Qwen4 35B A3B" },
+  qwen4: { in: 0.06, out: 0.36, label: "Qwen4 35B A3B" },
+  "qwen-plus": { in: 0.26, out: 0.78, label: "Qwen-Plus" },
+  qwen: { in: 0.26, out: 0.78, label: "Qwen-Plus" },
+  "gemma-4-26b": { in: 0.07, out: 0.22, label: "Gemma 4 26B A4B" },
+  "gemma-26b": { in: 0.07, out: 0.22, label: "Gemma 4 26B A4B" },
 };
 
 function priceFile(): string {
