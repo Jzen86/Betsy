@@ -7,6 +7,7 @@
 > **Болтовня** — `google/gemma-4-26b-a4b-it` (Free Tier; запасные: `google/gemini-3.1-flash-lite` →
 > `opencode/glm-5.3-flash`), **работа** — `deepseek-v4.1-flash` через шлюз opencode.
 > Архитектуру и грабли сегодняшнего дня см. в разделе «2026-11-23» в `BOT.md`.
+> **Сжатие промта (05.12.2026):** наработки, замеры и что осталось — `docs/prompt-compaction-handoff.md`.
 
 # Ева (технически — Betsy) — зона проекта
 
