@@ -23,5 +23,10 @@ export default defineConfig({
       cpSync(src, dest2, { recursive: true });
       console.log("[tsup] copied migrations to dist");
     }
+    const variants = "src/core/prompt-variants";
+    if (existsSync(variants)) {
+      cpSync(variants, "dist/prompt-variants", { recursive: true });
+      console.log("[tsup] copied prompt variants to dist");
+    }
   },
 });

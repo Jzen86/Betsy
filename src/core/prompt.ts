@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildPersonalityPrompt } from "./personality.js";
 import { getConfigDir } from "./config.js";
 
@@ -447,22 +448,28 @@ let lastVariantNotice = "";
 
 function loadPromptVariant(name?: string): string | null {
   if (!name || name === "code") return null;
-  const file = path.join(getConfigDir(), "files", "prompt-variants", `${name}.md`);
-  try {
-    const text = fs.readFileSync(file, "utf8").trim();
-    if (!text) throw new Error("empty");
-    if (lastVariantNotice !== name) {
-      lastVariantNotice = name;
-      console.log(`🧩 Промт-вариант: ${name} (${file})`);
+  const candidates = [
+    path.join(getConfigDir(), "files", "prompt-variants", `${name}.md`),
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "prompt-variants", `${name}.md`),
+  ];
+  for (const file of candidates) {
+    try {
+      const text = fs.readFileSync(file, "utf8").trim();
+      if (!text) continue;
+      if (lastVariantNotice !== name) {
+        lastVariantNotice = name;
+        console.log(`🧩 Промт-вариант: ${name} (${file})`);
+      }
+      return text;
+    } catch {
+      // пробуем следующий источник: сначала данные, потом встроенный шаблон
     }
-    return text;
-  } catch {
-    if (lastVariantNotice !== `missing:${name}`) {
-      lastVariantNotice = `missing:${name}`;
-      console.error(`⚠️ Промт-вариант "${name}" не найден (${file}), работаю на коде`);
-    }
-    return null;
   }
+  if (lastVariantNotice !== `missing:${name}`) {
+    lastVariantNotice = `missing:${name}`;
+    console.error(`⚠️ Промт-вариант "${name}" не найден, работаю на коде`);
+  }
+  return null;
 }
 
 function syncCompanionPromptFile(prompt: string): void {
